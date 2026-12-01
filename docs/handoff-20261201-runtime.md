@@ -38,6 +38,14 @@
 
 ## 下一次接手
 
+模拟器可用 Debug 键盘中间层验证场景命令。F6 切层，F7 重置，也可运行 [maze-input.ps1](../tools/maze-input.ps1) 并在 `input_command` 回执确认 `source=keyboard` 和 `applied=true`。PICO Emulator 6.2.1 已通过脚本验证 F6 在 NOW 和 FUTURE 间往返，以及从 FUTURE 按 F7 回到 NOW 的 T0 入口。
+
+键盘复测仍能观察到 Android 帧回调延迟。F6 构建耗时 1841–1908 ms，F7 从 FUTURE 重置为 1835 ms，每次结束附近均有 110–115 帧跳过警告。见 [键盘切层与重置延迟](../evidence/keyboard-switch-latency-20261201.md)。
+
+点云初版实测为 3.25–4.27 秒，见 [点云扫描过渡](../evidence/layer-scan-transition-20261201.md)。当前改为构建与显形同步的 360° 水波，F6 与跨层 F7 实测命令耗时 2.21–2.49 秒，见 [水波式显形复测](../evidence/layer-ripple-transition-20261201.md)。
+
+同日复现重装后的黑色空间视野。档案页的菜单可读取，Stage 持续提交帧。进入测试档案的首关后，同一个进程成功抓到墙体与入口画面。复测时先确认已经从档案页进入关卡。
+
 1. **真机手柄回归。** 模拟器日志仍有 `ControllerTrackingProvider: controller tracking provider start failed`。用真机确认左摇杆、FUTURE 左 X 重置和右 A 切层。优先选择 NOW/FUTURE 入口异侧的存档，在切层时按住摇杆或 X，并检查机关状态及玩家落点。
 2. **跨层实走和存档中断。** 至少走一条包含两层的路线，检查结算逐步回放及图鉴切换。再测 FUTURE 安全点恢复，以及触发 EXIT 后立即退出再启动，确认同一收据、完成数和碎片只写一次。现有运行证据覆盖 FUTURE 单层调试回放与回到档案后重开，混合路线标识和奖励幂等已有单测。
 3. **性能复测。** 真机采集首次及连续切层的耗时、可见过渡和进程内存。存档仍会在进新格时同步读写档案快照。若有帧时间尖峰，先分开量 `SharedPreferences.commit()` 与场景实体创建耗时，再决定优化范围。

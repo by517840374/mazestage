@@ -1,0 +1,37 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory, Position = 0)]
+    [ValidateSet('SwitchLayer', 'Reset')]
+    [string]$Command,
+
+    [string]$Device = 'emulator-5554'
+)
+
+$mazePackage = 'com.example.mazestage'
+$binding = @{
+    SwitchLayer = @{ Key = 'KEYCODE_F6'; Action = 'SWITCH_LAYER' }
+    Reset = @{ Key = 'KEYCODE_F7'; Action = 'RESET' }
+}[$Command]
+
+function Get-LatestMazeKeyboardResult {
+    $lines = & pico-cli app logcat --device $Device --package $mazePackage --tag MazeStage --lines 20 --regex 'input_command source=keyboard'
+    if ($LASTEXITCODE -ne 0) { throw "Could not read MazeStage logs on $Device." }
+    $lines | Where-Object { $_ -match 'input_command source=keyboard' } | Select-Object -Last 1
+}
+
+$previous = Get-LatestMazeKeyboardResult
+& pico-cli shell input keyevent $binding.Key --device $Device
+if ($LASTEXITCODE -ne 0) { throw "Could not send $($binding.Key) to $Device." }
+
+$deadline = (Get-Date).AddSeconds(15)
+do {
+    $result = Get-LatestMazeKeyboardResult
+    if ($result -and $result -ne $previous -and $result -match "command=$($binding.Action) ") {
+        if ($result -notmatch 'applied=true') { throw "MazeStage received the key but did not apply it. $result" }
+        $result
+        return
+    }
+    Start-Sleep -Milliseconds 250
+} while ((Get-Date) -lt $deadline)
+
+throw "MazeStage did not acknowledge $($binding.Key). Open a level in the foreground Debug build on $Device."

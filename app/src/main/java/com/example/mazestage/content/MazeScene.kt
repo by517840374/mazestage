@@ -13,8 +13,12 @@ import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -293,49 +297,105 @@ private class MazeLayerScene private constructor(
             deferredWallsReady = true
     }
 
-    /** Build deferred surfaces and wall runs in small batches so Compose/Spatial can render between them. */
-    suspend fun populateDeferredWallsBatched(batchSize: Int = 2) {
+    fun startScan(origin: MazePoint): MazeScanTransition {
+        contentRoot.enabled = false
+        val scan = MazeScanTransition(root, authoredOffsetZ, origin, layer)
+        for (child in contentRoot.getChildren()) {
+            if (child.getName() == "environment_ground") continue
+            val transform = child.components[TransformComponent::class.java] ?: continue
+            val position = transform.position
+            if (contentRoot.removeChild(child)) {
+                scan.solidParent(scan.bandForBounds(MazePoint(position.x, position.z), 0f, 0f)).addChild(child)
+                transform.position = position
+            }
+        }
+        return scan
+    }
+
+    fun revealCoreEntities() {
+        contentRoot.enabled = true
+    }
+
+    /** Build the actual surface tiles in the same near-to-far order as the ripple. */
+    suspend fun populateDeferredWallsBatched(scan: MazeScanTransition) {
         if (!deferredWalls || deferredWallsReady) return
+        data class Tile(
+            val name: String, val size: Vector3, val position: Vector3,
+            val color: Color4, val texture: TextureResource?,
+        )
         val buildStarted = SystemClock.elapsedRealtime()
         val theme = MazeWallTheme.forLayout(geometry.layout)
         val wallTexture = textureCache.get(theme.textureAsset)
         val floorTexture = textureCache.get(theme.floorTextureAsset)
-            val floor = if (layer == MazeLayer.NOW) Color4(0.12f, 0.16f, 0.22f, 1f)
+        val floor = if (layer == MazeLayer.NOW) Color4(0.12f, 0.16f, 0.22f, 1f)
             else Color4(0.12f, 0.12f, 0.28f, 1f)
-            val ceiling = if (layer == MazeLayer.NOW) Color4(0.10f, 0.15f, 0.18f, 1f)
+        val ceiling = if (layer == MazeLayer.NOW) Color4(0.10f, 0.15f, 0.18f, 1f)
             else Color4(0.10f, 0.10f, 0.22f, 1f)
-            geometry.floorRuns.forEachIndexed { index, run ->
-                addTiledFloor(contentRoot, "floor_$index", run.width, run.center, floorTexture)
-                addBox(contentRoot, "ceiling_$index", Vector3(run.width, 0.08f, 2f),
-                    Vector3(run.center.x, heightProfile.ceilingHeight, run.center.z), ceiling)
-                Log.i(
-                    DEMO_GATE_TAG,
-                    "layer_visual_batch layer=$layer phase=surface index=${index + 1}/${geometry.floorRuns.size} " +
-                        "elapsed_ms=${SystemClock.elapsedRealtime() - buildStarted}",
-                )
-                yield()
+        val tiles = mutableMapOf<Int, MutableList<Tile>>()
+        fun tile(name: String, size: Vector3, position: Vector3, color: Color4, texture: TextureResource?) {
+            val band = scan.bandForBounds(MazePoint(position.x, position.z), size.x, size.z)
+            tiles.getOrPut(band) { mutableListOf() }.add(Tile(name, size, position, color, texture))
+        }
+        geometry.floorRuns.forEachIndexed { index, run ->
+            forFloorTile("floor_$index", run.width, run.center) { name, size, position ->
+                tile(name, size, position, Color4.WHITE, floorTexture)
+                tile("ceiling_$name", size, Vector3(position.x, heightProfile.ceilingHeight, position.z), ceiling, null)
             }
-            addEntranceForecourt(contentRoot, geometry, floor, floorTexture)
-            yield()
-            geometry.wallRuns.forEachIndexed { index, run ->
-                addTiledWall(
-                    contentRoot,
-                    "wall_$index",
-                    if (run.alongX) Vector3(run.length, heightProfile.wallHeight, 0.12f)
-                    else Vector3(0.12f, heightProfile.wallHeight, run.length),
-                    Vector3(run.center.x, heightProfile.wallCenterY, run.center.z),
-                    wallTexture,
+        }
+        val approach = geometry.entrance.approachBounds
+        val columns = ceil((approach.maxX - approach.minX) / 2f).toInt()
+        val rows = ceil((approach.maxZ - approach.minZ) / 2f).toInt()
+        val width = (approach.maxX - approach.minX) / columns
+        val depth = (approach.maxZ - approach.minZ) / rows
+        for (row in 0 until rows) {
+            for (column in 0 until columns) {
+                tile(
+                    "forecourt_${row}_$column",
+                    Vector3(width, 0.08f, depth),
+                    Vector3(approach.minX + (column + 0.5f) * width, -0.06f, approach.minZ + (row + 0.5f) * depth),
+                    floor,
+                    floorTexture,
                 )
-                if ((index + 1) % batchSize.coerceAtLeast(1) == 0) {
-                    Log.i(
-                        DEMO_GATE_TAG,
-                        "layer_visual_batch layer=$layer walls=${index + 1}/${geometry.wallRuns.size} " +
-                            "elapsed_ms=${SystemClock.elapsedRealtime() - buildStarted}",
-                    )
-                    yield()
+            }
+        }
+        geometry.wallRuns.forEachIndexed { index, run ->
+            val size = if (run.alongX) Vector3(run.length, heightProfile.wallHeight, 0.12f)
+                else Vector3(0.12f, heightProfile.wallHeight, run.length)
+            forWallTile("wall_$index", size, Vector3(run.center.x, heightProfile.wallCenterY, run.center.z)) { name, dimensions, position ->
+                tile(name, dimensions, position, Color4.WHITE, wallTexture)
+            }
+        }
+        val lastBand = maxOf(scan.lastSolidBand, tiles.keys.maxOrNull() ?: 0)
+        val meshes = mutableMapOf<Triple<Float, Float, Float>, MeshResource>()
+        val materials = mutableMapOf<Pair<Color4, TextureResource?>, UnlitMaterial>()
+        try {
+            for (band in 0..lastBand) {
+                val batch = tiles[band]
+                if (!batch.isNullOrEmpty()) {
+                    val parent = scan.solidParent(band)
+                    batch.forEachIndexed { index, tile ->
+                        val key = Triple(tile.size.x, tile.size.y, tile.size.z)
+                        val mesh = meshes.getOrPut(key) { MeshResource.createBox(tile.size) }
+                        val material = materials.getOrPut(tile.color to tile.texture) {
+                            UnlitMaterial.create().apply {
+                                setBaseColor(tile.color)
+                                tile.texture?.let(::setBaseColorTexture)
+                            }
+                        }
+                        attachBox(parent, tile.name, tile.position, mesh, material)
+                        if ((index + 1) % 4 == 0) delay(1L)
+                    }
+                    Log.i(DEMO_GATE_TAG, "layer_visual_batch layer=$layer ripple_band=$band tiles=${batch.size} " +
+                        "elapsed_ms=${SystemClock.elapsedRealtime() - buildStarted}")
                 }
+                scan.markBuilt(band)
+                delay(1L)
             }
             deferredWallsReady = true
+        } finally {
+            materials.values.forEach { it.close() }
+            meshes.values.forEach { it.close() }
+        }
     }
 
     private fun moveGate(entity: Entity, edge: MazeEdge, open: Float) {
@@ -540,7 +600,12 @@ class MazeScene private constructor(
      * is still destroyed before the target shell is attached, so only one
      * visual tree remains resident throughout the transition.
      */
-    suspend fun setActiveLayerBatched(layer: MazeLayer) {
+    suspend fun setActiveLayerBatched(
+        layer: MazeLayer,
+        player: MazePoint,
+        headPosition: MazePoint?,
+        headRotation: Quat?,
+    ) {
         if (active == layer) return
         val buildStarted = SystemClock.elapsedRealtime()
         layers.remove(active)?.root?.destroy(true)
@@ -551,13 +616,26 @@ class MazeScene private constructor(
         layers[layer] = created
         root.addChild(created.root)
         active = layer
+        headRotation?.let(created::alignToHeadset)
+        headPosition?.let { created.placeForPlayer(it.x, it.z, player) }
         Log.i(DEMO_GATE_TAG, "layer_visual_shell_ready layer=$layer resident_layers=${layers.size}")
-        created.populateDeferredWallsBatched()
         created.setGates(gates[0], gates[1], gates[2], gates[3])
         created.applyState(state)
         created.syncPassageWalls()
         created.setCrossLayerState(linkStates, discoveredHints)
+        val scan = created.startScan(player)
         created.root.enabled = true
+        val scanStarted = SystemClock.elapsedRealtime()
+        Log.i(DEMO_GATE_TAG, "layer_scan_started layer=$layer mode=ripple")
+        coroutineScope {
+            val wave = launch { scan.play() }
+            created.populateDeferredWallsBatched(scan)
+            Log.i(DEMO_GATE_TAG, "layer_scan_geometry_ready layer=$layer elapsed_ms=${SystemClock.elapsedRealtime() - buildStarted}")
+            scan.finishBuilding()
+            wave.join()
+        }
+        created.revealCoreEntities()
+        Log.i(DEMO_GATE_TAG, "layer_scan_finished layer=$layer elapsed_ms=${SystemClock.elapsedRealtime() - scanStarted}")
         Log.i(DEMO_GATE_TAG, "layer_visual_ready layer=$layer build_ms=${SystemClock.elapsedRealtime() - buildStarted} resident_layers=${layers.size}")
     }
 
@@ -786,6 +864,15 @@ class MazeHubScene private constructor(val root: Entity, private val fragments: 
 }
 
 private fun addTiledWall(root: Entity, name: String, size: Vector3, position: Vector3, texture: TextureResource) {
+    forWallTile(name, size, position) { tileName, tileSize, tilePosition ->
+        addBox(root, tileName, tileSize, tilePosition, Color4.WHITE, texture)
+    }
+}
+
+private inline fun forWallTile(
+    name: String, size: Vector3, position: Vector3,
+    emit: (String, Vector3, Vector3) -> Unit,
+) {
     val alongX = size.x > size.z
     val runLength = if (alongX) size.x else size.z
     val columns = maxOf(1, (runLength / 2.8f).roundToInt())
@@ -799,7 +886,7 @@ private fun addTiledWall(root: Entity, name: String, size: Vector3, position: Ve
             position.y,
             position.z + if (alongX) 0f else offset,
         )
-        addBox(root, "${name}_$column", segmentSize, segmentPosition, Color4.WHITE, texture)
+        emit("${name}_$column", segmentSize, segmentPosition)
     }
 }
 
@@ -817,17 +904,23 @@ private fun addEntranceForecourt(
 }
 
 private fun addTiledFloor(root: Entity, name: String, width: Float, center: MazePoint, texture: TextureResource) {
+    forFloorTile(name, width, center) { tileName, tileSize, tilePosition ->
+        addBox(root, tileName, tileSize, tilePosition, Color4.WHITE, texture)
+    }
+}
+
+private inline fun forFloorTile(
+    name: String, width: Float, center: MazePoint,
+    emit: (String, Vector3, Vector3) -> Unit,
+) {
     val columns = maxOf(1, (width / 2f).roundToInt())
     val segmentWidth = width / columns
     for (column in 0 until columns) {
         val offset = (column + 0.5f - columns / 2f) * segmentWidth
-        addBox(
-            root,
+        emit(
             "${name}_$column",
             Vector3(segmentWidth, 0.08f, 2f),
             Vector3(center.x + offset, -0.06f, center.z),
-            Color4.WHITE,
-            texture,
         )
     }
 }
@@ -838,11 +931,18 @@ private fun addBox(root: Entity, name: String, size: Vector3, position: Vector3,
         setBaseColor(color)
         texture?.let { setBaseColorTexture(it) }
     }
-    return ModelEntity(mesh, material).apply {
-        setName(name)
-        components[TransformComponent::class.java]?.position = position
-        root.addChild(this)
-        mesh.close()
+    return try {
+        attachBox(root, name, position, mesh, material)
+    } finally {
         material.close()
+        mesh.close()
     }
+}
+
+private fun attachBox(
+    root: Entity, name: String, position: Vector3, mesh: MeshResource, material: UnlitMaterial,
+): Entity = ModelEntity(mesh, material).apply {
+    setName(name)
+    components[TransformComponent::class.java]?.position = position
+    root.addChild(this)
 }

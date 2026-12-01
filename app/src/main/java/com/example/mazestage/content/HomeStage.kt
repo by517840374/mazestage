@@ -1,6 +1,7 @@
 package com.example.mazestage.content
 
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,6 +35,8 @@ import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.example.mazestage.BuildConfig
+import com.example.mazestage.input.MazeCommand
+import com.example.mazestage.input.MazeDebugKeyboard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -487,7 +491,7 @@ private fun MazeRuntime(
     var runtimeLinkCount by remember(session) { mutableStateOf(session.activeCrossLayerLinks.size) }
     var runtimeHintCount by remember(session) { mutableStateOf(session.discoveredCrossLayerHints.size) }
     var runtimeEffectCount by remember(session) { mutableStateOf(session.openedCrossLayerEffects.size) }
-    var layerSwitching by remember(session) { mutableStateOf(false) }
+    var pendingCommand by remember(session) { mutableStateOf<MazeCommand?>(null) }
     var showingHelp by remember(session) { mutableStateOf(false) }
     var debugReplayRunning by remember(session) { mutableStateOf(false) }
     var debugReplayStatus by remember(session) {
@@ -498,19 +502,52 @@ private fun MazeRuntime(
         ControllerTrackingProvider.ControllerActionListener { actions -> controllerActions.set(actions) }
     }
 
-    fun requestLayerSwitch() {
-        if (!playingState || layerSwitching) return
-        layerSwitching = true
+    fun updateHud() {
+        runtimeState = session.model.state
+        runtimeLayer = session.activeLayer
+        runtimeLinkCount = session.activeCrossLayerLinks.size
+        runtimeHintCount = session.discoveredCrossLayerHints.size
+        runtimeEffectCount = session.openedCrossLayerEffects.size
+    }
+
+    fun requestCommand(command: MazeCommand, source: String) {
+        val received = SystemClock.elapsedRealtime()
+        fun report(applied: Boolean) {
+            Log.i("MazeStage", "input_command source=$source command=$command applied=$applied layer=${session.activeLayer} " +
+                "state=${session.model.state} command_ms=${SystemClock.elapsedRealtime() - received}")
+        }
+        if (!playingState || pendingCommand != null) {
+            report(false)
+            return
+        }
+        pendingCommand = command
         runtimeScope.launch {
             try {
-                if (session.toggleLayer()) runtimeLayer = session.activeLayer
+                withFrameNanos { }
+                val applied = when (command) {
+                    MazeCommand.SWITCH_LAYER -> session.toggleLayer()
+                    MazeCommand.RESET -> session.reset()
+                }
+                updateHud()
+                report(applied)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                report(false)
                 onError(failure)
             } finally {
-                layerSwitching = false
+                pendingCommand = null
             }
+        }
+    }
+
+    if (BuildConfig.DEBUG) {
+        val onKeyboardCommand by rememberUpdatedState<(MazeCommand) -> Unit> {
+            requestCommand(it, "keyboard")
+        }
+        DisposableEffect(session) {
+            val unbind = MazeDebugKeyboard.bind { onKeyboardCommand(it) }
+            onDispose(unbind)
         }
     }
 
@@ -559,17 +596,15 @@ private fun MazeRuntime(
                 headsetRotation = data.hmdPose.rotation,
                 stickX = if (playingState) actions?.left?.thumbstickValue?.x ?: 0f else 0f,
                 stickY = if (playingState) actions?.left?.thumbstickValue?.y ?: 0f else 0f,
-                resetPressed = playingState && resetEdge,
                 paceTogglePressed = playingState && paceEdge,
                 nowMs = SystemClock.elapsedRealtime(),
-                allowMovement = playingState,
+                allowMovement = playingState && !resetEdge,
             )
-            if (layerEdge) requestLayerSwitch()
-            if (runtimeState != session.model.state) runtimeState = session.model.state
-            if (runtimeLayer != session.activeLayer) runtimeLayer = session.activeLayer
-            if (runtimeLinkCount != session.activeCrossLayerLinks.size) runtimeLinkCount = session.activeCrossLayerLinks.size
-            if (runtimeHintCount != session.discoveredCrossLayerHints.size) runtimeHintCount = session.discoveredCrossLayerHints.size
-            if (runtimeEffectCount != session.openedCrossLayerEffects.size) runtimeEffectCount = session.openedCrossLayerEffects.size
+            if (playingState) {
+                if (resetEdge) requestCommand(MazeCommand.RESET, "controller")
+                else if (layerEdge) requestCommand(MazeCommand.SWITCH_LAYER, "controller")
+            }
+            updateHud()
         }
     }
 
@@ -635,19 +670,24 @@ private fun MazeRuntime(
                 Text("下一目标：${mazeObjective(runtimeState)}")
                 Text("左摇杆移动 · 左 X 重置 · 左 Y 速度 · 右 A 切换时间层")
                 Button(
-                    enabled = !layerSwitching,
-                    onClick = ::requestLayerSwitch,
+                    enabled = pendingCommand == null,
+                    onClick = { requestCommand(MazeCommand.SWITCH_LAYER, "hud") },
                 ) {
-                    Text(if (layerSwitching) "切换中…" else "切换到${mazeLayerLabel(runtimeLayer.toggled())}")
+                    Text(when (pendingCommand) {
+                        MazeCommand.SWITCH_LAYER -> "正在重建${mazeLayerLabel(runtimeLayer.toggled())}…"
+                        MazeCommand.RESET -> "重置中…"
+                        null -> "切换到${mazeLayerLabel(runtimeLayer.toggled())}"
+                    })
                 }
                 if (BuildConfig.DEBUG) {
+                    Text("调试键盘 · F6 切层 · F7 重置")
                     Button(
                         onClick = {
                             if (!debugReplayRunning && session.startDebugReplay(SystemClock.elapsedRealtime())) {
                                 debugReplayRunning = true
                             }
                         },
-                        enabled = !debugReplayRunning && !layerSwitching,
+                        enabled = !debugReplayRunning && pendingCommand == null,
                     ) { Text(if (debugReplayRunning) "Debug 回放进行中…" else "Debug 回放 P1→K→P2→P3→出口") }
                     debugReplayStatus?.let { status ->
                         Text("[Debug] ${status.message} · ${status.state} · ${status.steps} 帧")

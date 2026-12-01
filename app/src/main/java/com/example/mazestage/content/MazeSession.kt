@@ -157,7 +157,7 @@ internal class MazeSession(
             val nextLayer = activeLayer.toggled()
             val nextGeometry = requireNotNull(layerGeometries[nextLayer])
             val mappedPoint = MazeLayerMapping.point(geometry, nextGeometry, player)
-            scene.setActiveLayerBatched(nextLayer)
+            scene.setActiveLayerBatched(nextLayer, mappedPoint, physical, latestHeadsetRotation)
             activeLayer = nextLayer
             geometry = nextGeometry
             player = mappedPoint
@@ -180,7 +180,6 @@ internal class MazeSession(
         headsetRotation: Quat,
         stickX: Float,
         stickY: Float,
-        resetPressed: Boolean,
         paceTogglePressed: Boolean,
         nowMs: Long,
         allowMovement: Boolean = true,
@@ -227,13 +226,6 @@ internal class MazeSession(
             Log.i(TAG, "hmd_tracking_ready physical=${headsetPosition.x},${headsetPosition.y},${headsetPosition.z} player=${player.x},${player.z} state=${model.state}")
             return
         }
-        if (resetPressed) {
-            reset(currentPhysical)
-            physical = currentPhysical
-            lastMs = nowMs
-            return
-        }
-
         val deltaSeconds = ((nowMs - lastMs).coerceIn(0L, 50L)) / 1000f
         lastMs = nowMs
         val measuredDx = currentPhysical.x - previous.x
@@ -400,41 +392,48 @@ internal class MazeSession(
         return dx * dx + dz * dz
     }
 
-    fun reset(currentPhysical: MazePoint? = physical) {
-        debugReplay = null
-        model.reset()
-        transition = null
-        phase = null
-        activeLayer = MazeLayer.NOW
-        geometry = requireNotNull(layerGeometries[activeLayer])
-        player = geometry.entrance.spawn
-        lastLoggedPlayer = player
-        lastRoom = MazeNode.S
-        visitedCells.clear()
-        routeCells.clear()
-        lastCell = null
-        visitedJunctions.clear()
-        observedReconfigurationCount = 0
-        layerSwitchCount = 0
-        activeDynamicClosures.clear()
-        readyReconfigurations.clear()
-        activeLinkStates.clear()
-        discoveredHints.clear()
-        openedLayerEffects.clear()
-        layerRevision = 0
-        syncPassageWalls()
-        scene.setActiveLayer(activeLayer)
-        g1Open = 0f
-        leftOpen = 1f
-        rightOpen = 0f
-        g3Open = 0f
-        scene.setGates(g1Open, leftOpen, rightOpen, g3Open)
-        scene.applyState(model.state)
-        scene.setCrossLayerState(activeLinkStates, discoveredHints)
-        latestHeadsetRotation?.let(scene::alignToHeadset)
-        currentPhysical?.let { scene.placeForPlayer(it.x, it.z, player) }
-        persist()
-        Log.i(TAG, "maze_reset player=${player.x},${player.z}")
+    suspend fun reset(): Boolean {
+        if (model.completed || layerSwitchInProgress || debugReplay != null) return false
+        val needsNewLayer = activeLayer != MazeLayer.NOW
+        layerSwitchInProgress = needsNewLayer
+        return try {
+            model.reset()
+            transition = null
+            phase = null
+            activeLayer = MazeLayer.NOW
+            geometry = requireNotNull(layerGeometries[activeLayer])
+            player = geometry.entrance.spawn
+            lastLoggedPlayer = player
+            lastRoom = MazeNode.S
+            visitedCells.clear()
+            routeCells.clear()
+            lastCell = null
+            visitedJunctions.clear()
+            observedReconfigurationCount = 0
+            layerSwitchCount = 0
+            activeDynamicClosures.clear()
+            readyReconfigurations.clear()
+            activeLinkStates.clear()
+            discoveredHints.clear()
+            openedLayerEffects.clear()
+            layerRevision = 0
+            g1Open = 0f
+            leftOpen = 1f
+            rightOpen = 0f
+            g3Open = 0f
+            syncPassageWalls()
+            scene.setGates(g1Open, leftOpen, rightOpen, g3Open)
+            scene.applyState(model.state)
+            scene.setCrossLayerState(activeLinkStates, discoveredHints)
+            if (needsNewLayer) scene.setActiveLayerBatched(activeLayer, player, physical, latestHeadsetRotation)
+            latestHeadsetRotation?.let(scene::alignToHeadset)
+            physical?.let { scene.placeForPlayer(it.x, it.z, player) }
+            persist()
+            Log.i(TAG, "maze_reset player=${player.x},${player.z}")
+            true
+        } finally {
+            layerSwitchInProgress = false
+        }
     }
 
     private fun startTransition(request: MazeTransition) {
