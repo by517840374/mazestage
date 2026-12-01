@@ -520,6 +520,7 @@ private fun MazeRuntime(
             report(false)
             return
         }
+        if (BuildConfig.DEBUG) MazeDebugKeyboard.clearMovement()
         pendingCommand = command
         runtimeScope.launch {
             try {
@@ -546,7 +547,9 @@ private fun MazeRuntime(
             requestCommand(it, "keyboard")
         }
         DisposableEffect(session) {
-            val unbind = MazeDebugKeyboard.bind { onKeyboardCommand(it) }
+            val unbind = MazeDebugKeyboard.bind(
+                canMove = { playingState && pendingCommand == null && !debugReplayRunning },
+            ) { onKeyboardCommand(it) }
             onDispose(unbind)
         }
     }
@@ -599,6 +602,7 @@ private fun MazeRuntime(
                 paceTogglePressed = playingState && paceEdge,
                 nowMs = SystemClock.elapsedRealtime(),
                 allowMovement = playingState && !resetEdge,
+                keyboardStick = if (BuildConfig.DEBUG) MazeDebugKeyboard.sampleMovement() else null,
             )
             if (playingState) {
                 if (resetEdge) requestCommand(MazeCommand.RESET, "controller")
@@ -680,10 +684,11 @@ private fun MazeRuntime(
                     })
                 }
                 if (BuildConfig.DEBUG) {
-                    Text("调试键盘 · F6 切层 · F7 重置")
+                    Text("调试键盘 · ↑↓←→ 移动 · F6 切层 · F7 重置")
                     Button(
                         onClick = {
                             if (!debugReplayRunning && session.startDebugReplay(SystemClock.elapsedRealtime())) {
+                                MazeDebugKeyboard.clearMovement()
                                 debugReplayRunning = true
                             }
                         },

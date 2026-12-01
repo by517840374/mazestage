@@ -88,22 +88,25 @@ Debug APK 还提供一条仅用于模拟器验收的“Debug 回放 P1→K→P2�
 
 重装并启动后，迷宫档案页只显示菜单。此时 3D 空间视野可能全黑。选档并按「从入口进入」后，才会加载天空和迷宫墙体。
 
-Debug 版进入关卡后，F6 在 NOW / FUTURE 间切换，F7 重置本关并回到 NOW 入口。键盘事件由 `LaunchActivity` 转交给当前关卡，键盘、HUD 和手柄共用同一套游戏命令。长按只派发一次。
+Debug 版进入关卡后，↑↓←→ 按视线方向移动虚拟角色，支持长按和斜向移动。方向键与左摇杆使用相同的碰撞、机关和移动速度。F6 在 NOW / FUTURE 间切换，F7 重置本关并回到 NOW 入口。切层、重置、回放和窗口失焦会清除已按住的方向键。
 
 如果模拟器窗口拦截了电脑键盘的功能键，在工程根目录运行：
 
 ```powershell
 .\tools\maze-input.ps1 SwitchLayer -Device emulator-5554
 .\tools\maze-input.ps1 Reset -Device emulator-5554
+.\tools\maze-input.ps1 MoveForward -Device emulator-5554 -DurationMs 800
 ```
 
-脚本向 Android 发送 F6 或 F7，并等待应用回报实际执行结果。成功输出包含 `source=keyboard`、`applied=true` 和目标 `layer`。在说明页、切层执行中，或到达不允许切层的位置时，命令可能被拒绝。
+脚本发送 F6 或 F7 后等待应用回执。成功输出包含 `source=keyboard`、`applied=true` 和目标 `layer`。移动命令还支持 `MoveBack`、`MoveLeft` 和 `MoveRight`，通过 Android 发送按住方向键的事件。当前档案的碰撞和状态决定角色能否移动。
 
 场景构建耗时、Android 跳帧日志和复测命令见 [键盘切层与重置延迟](evidence/keyboard-switch-latency-20261201.md)。
 
 切层与跨层重置使用 360° 水波式过渡。目标层从玩家落点由近到远显形，已经扫过的墙和地面保持可见。见 [水波式显形复测](evidence/layer-ripple-transition-20261201.md)。
 
 ### 模拟器里出现卧室画面
+
+若窗口全黑且设备查不到应用进程，可用 `pico-cli log --device emulator-5554 --regex 'Kill self because of LowMemory'` 检查 Spatial 运行时日志。此故障曾在 AVD 只剩约 200 MB 可用内存时出现，重启同一个 AVD 后恢复。档案页的截图若仍全黑，可用 UI 树分辨菜单是否活着，进关后用空间 FOV 截图验证场景。 [方向键与黑屏复测](evidence/keyboard-movement-20261202.md)
 
 PICO Emulator 的 W/A/S/D 当前用于平移模拟头显，**不是本应用的摇杆行走**。按它们走出初始位置约 0.5 米时，PICO Spatial 安全模式会逐渐显示模拟的真实房间；约 1 米时透视已很明显，1.5 米时完全透视。此时应用进程仍在运行，不是跳转到卧室 Demo。2026-11-23 在 `emulator-5554` 实测 0.4 米正常、0.6 米开始出现卧室、1 米卧室占据视野，日志同时出现 `safeGuardEnabled=true`。
 

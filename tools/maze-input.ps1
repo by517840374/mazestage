@@ -1,11 +1,27 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('SwitchLayer', 'Reset')]
+    [ValidateSet('SwitchLayer', 'Reset', 'MoveForward', 'MoveBack', 'MoveLeft', 'MoveRight')]
     [string]$Command,
 
-    [string]$Device = 'emulator-5554'
+    [string]$Device = 'emulator-5554',
+
+    [ValidateRange(1, 10000)]
+    [int]$DurationMs = 800
 )
+
+$movementKey = @{
+    MoveForward = 'KEYCODE_DPAD_UP'
+    MoveBack = 'KEYCODE_DPAD_DOWN'
+    MoveLeft = 'KEYCODE_DPAD_LEFT'
+    MoveRight = 'KEYCODE_DPAD_RIGHT'
+}[$Command]
+
+if ($movementKey) {
+    & pico-cli shell input keyevent --duration $DurationMs $movementKey --device $Device
+    if ($LASTEXITCODE -ne 0) { throw "Could not send $movementKey to $Device." }
+    return
+}
 
 $mazePackage = 'com.example.mazestage'
 $binding = @{

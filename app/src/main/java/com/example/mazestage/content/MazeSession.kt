@@ -2,6 +2,7 @@ package com.example.mazestage.content
 
 import android.util.Log
 import com.example.mazestage.BuildConfig
+import com.example.mazestage.input.MazeKeyboardStick
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
 import kotlin.math.abs
@@ -14,6 +15,7 @@ private const val WALL_SECONDS = 0.8f
 internal const val COMPLETION_REVEAL_MS = 1_800L
 private const val DEBUG_REPLAY_SPEED = 1.6f
 private const val DEBUG_REPLAY_FRAME_MS = 50L
+private const val DEBUG_KEY_TAP_SECONDS = 0.08f
 
 private enum class MotionPhase {
     OPEN_GATE, OPEN_TARGET, CLOSE_SOURCE,
@@ -183,6 +185,7 @@ internal class MazeSession(
         paceTogglePressed: Boolean,
         nowMs: Long,
         allowMovement: Boolean = true,
+        keyboardStick: MazeKeyboardStick? = null,
     ) {
         val valid = headsetPosition.x.isFinite() && headsetPosition.z.isFinite() && headsetRotation.isFinite()
         if (!valid) {
@@ -241,8 +244,14 @@ internal class MazeSession(
         val worldForwardZ = if (magnitude > 0.001f) forward3.z / magnitude else -1f
         val localForward = scene.worldVectorToMaze(worldForwardX, worldForwardZ)
         val physicalLocal = scene.worldVectorToMaze(physicalDx, physicalDz)
-        val stickDelta = MazeLocomotion.stickDelta(stickX, stickY,
-            localForward.x, localForward.z, deltaSeconds, pace)
+        val debugStick = if (BuildConfig.DEBUG) keyboardStick else null
+        val stickDelta = MazeLocomotion.stickDelta(
+            debugStick?.x ?: stickX,
+            debugStick?.y ?: stickY,
+            localForward.x, localForward.z,
+            if (debugStick?.tapped == true) maxOf(deltaSeconds, DEBUG_KEY_TAP_SECONDS) else deltaSeconds,
+            pace,
+        )
         val dx = physicalLocal.x + stickDelta.x
         val dz = physicalLocal.z + stickDelta.z
         player = geometry.move(player, dx, dz, openEdgesNow())
