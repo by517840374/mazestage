@@ -40,3 +40,9 @@
 - PICO Emulator 6.2.1，`用户 13` 的左入口首关。相机固定在出生点，正面门洞和导向线可辨。平视左右各 90° 及回头 180° 时，墙体遮住外侧地面，墙顶保留天空视线。
 - F6 切至 FUTURE 后实拍确认高墙重建，F7 回到 NOW / T0。两次键盘命令分别用时 3246 ms 和 2571 ms，均返回 `applied=true`。
 - Debug APK 构建成功。前庭边界、水波与键盘命令的 5 项定向单测通过。遮挡效果待真机确认。
+
+## PICO 4 Ultra 部署反馈
+
+PICO 4 Ultra 的系统版本为 `5.15.8.U`，由用户在头显上确认。头显文件安装器显示 APK 解析失败。对交付的 2.4 米版 APK 执行 `aapt dump badging` 和 `apksigner verify --verbose`，确认包名 `com.example.mazestage`、`minSdk=35`、`arm64-v8a` 和有效的 APK Signature Scheme v2 签名。同一 APK 已在 PICO Emulator 6.2.1 安装和启动。头显未通过 ADB 连接，具体 Package Manager 失败码待采集。
+
+当前项目用的是面向 PICO OS 6 的 Spatial SDK 6.2.8，场景依赖该系统的 Stage / Spatial 运行服务。面向仍运行 PICO OS 5 的头显部署，需要单独构建支持其运行时的沉浸式应用。PICO Unity OpenXR SDK 1.4.0 的官方文档列出系统要求为 5.13.0 或更高，可作为适配路线验证。 [PICO 开发者平台](https://developer-cn.picoxr.com/) · [PICO Unity OpenXR SDK](https://github.com/Pico-Developer/PICO-Unity-OpenXR-SDK/blob/main/README.md)
