@@ -73,7 +73,8 @@ private class MazeTextureCache {
     fun get(asset: String): TextureResource {
         textures[asset]?.let { return it }
         val started = SystemClock.elapsedRealtime()
-        val texture = TextureResource.load(asset)
+        // Materials may release local resources when a layer is destroyed.
+        val texture = TextureResource.load(asset).also { it.toGlobal() }
         textures[asset] = texture
         Log.i(DEMO_GATE_TAG, "texture_cache_miss asset=$asset load_ms=${SystemClock.elapsedRealtime() - started}")
         return texture
@@ -112,7 +113,6 @@ private class MazeLayerScene private constructor(
     private val routeMarkers: MutableMap<String, Entity>,
     private val dynamicWalls: MutableMap<String, Entity>,
     private val crossLayerHintMarkers: MutableMap<String, Entity>,
-    private val crossLayerEffectWalls: MutableMap<String, Entity>,
     private val deferredWalls: Boolean,
     private var deferredWallsReady: Boolean,
     private val textureCache: MazeTextureCache,
@@ -192,41 +192,47 @@ private class MazeLayerScene private constructor(
     fun showCompletedRoute(route: List<String>) {
         if (route.isEmpty()) return
         ensureRouteMarkers()
-        val visible = route.toSet()
+        val visible = route.mapNotNull { MazeRouteCell.parse(it).gridIdIn(layer) }.toSet()
         routeMarkers.forEach { (cellId, marker) -> marker.enabled = cellId in visible }
     }
 
-    fun setDynamicClosures(closures: Set<String>) {
-        if (closures.isNotEmpty()) ensureDynamicWalls()
-        dynamicWalls.forEach { (key, wall) -> wall.enabled = key in closures }
+    fun syncPassageWalls() {
+        val closed = geometry.closedPassageKeys
+        closed.filterNot(dynamicWalls::containsKey).forEach { passageKey ->
+            val wallTexture = textureCache.get(MazeWallTheme.forLayout(geometry.layout).textureAsset)
+            val passage = geometry.passageByKey(passageKey)
+            val center = geometry.passageCenter(passage)
+            val size = if (geometry.passageAlongX(passage)) {
+                Vector3(2f, heightProfile.wallHeight, 0.14f)
+            } else {
+                Vector3(0.14f, heightProfile.wallHeight, 2f)
+            }
+            dynamicWalls[passageKey] = addBox(
+                contentRoot,
+                "closure_wall_${passageKey.replace(':', '_').replace('-', '_')}",
+                size,
+                Vector3(center.x, heightProfile.wallCenterY, center.z),
+                Color4.WHITE,
+                wallTexture,
+            )
+        }
+        dynamicWalls.forEach { (key, wall) -> wall.enabled = key in closed }
     }
 
     fun setCrossLayerState(
         linkStates: Set<String>,
         discoveredHints: Set<String>,
-        openedEffects: Set<String>,
     ) {
-        // Cross-layer visuals are absent on a fresh level. Create them only
-        // after a link/effect has become relevant, avoiding dozens of boxes
-        // during every NOW/FUTURE rebuild while keeping the saved logic intact.
         if (layer == MazeLayer.FUTURE &&
             (linkStates.isNotEmpty() || discoveredHints.isNotEmpty())
         ) {
             ensureCrossLayerHintMarkers()
-        }
-        if (layer == MazeLayer.NOW &&
-            (linkStates.isNotEmpty() || openedEffects.isNotEmpty())
-        ) {
-            ensureCrossLayerEffectWalls()
         }
         crossLayerHintMarkers.forEach { (id, marker) ->
             val hintId = MazeCrossLayerPlan.links(geometry.layout)
                 .firstOrNull { it.id == id }?.hintId
             marker.enabled = layer == MazeLayer.FUTURE &&
                 (id in linkStates || (hintId != null && hintId in discoveredHints))
-        }
-        crossLayerEffectWalls.forEach { (effectId, wall) ->
-            wall.enabled = layer == MazeLayer.NOW && effectId !in openedEffects
         }
     }
 
@@ -244,28 +250,6 @@ private class MazeLayerScene private constructor(
         }
     }
 
-    private fun ensureDynamicWalls() {
-        if (dynamicWalls.isNotEmpty()) return
-        val wallTexture = textureCache.get(MazeWallTheme.forLayout(geometry.layout).textureAsset)
-        geometry.layout.reconfigurations.forEach { change ->
-                val passage = geometry.passageByKey(change.closureKey)
-                val center = geometry.passageCenter(passage)
-                val size = if (geometry.passageAlongX(passage)) {
-                    Vector3(2f, heightProfile.wallHeight, 0.14f)
-                } else {
-                    Vector3(0.14f, heightProfile.wallHeight, 2f)
-                }
-                dynamicWalls[change.id] = addBox(
-                    contentRoot,
-                    "dynamic_wall_${change.id}",
-                    size,
-                    Vector3(center.x, heightProfile.wallCenterY, center.z),
-                    Color4.WHITE,
-                    wallTexture,
-                ).apply { enabled = false }
-            }
-    }
-
     private fun ensureCrossLayerHintMarkers() {
         if (crossLayerHintMarkers.isNotEmpty()) return
         MazeCrossLayerPlan.links(geometry.layout).forEach { link ->
@@ -278,30 +262,6 @@ private class MazeLayerScene private constructor(
                 Color4(0.58f, 0.42f, 1f, 1f),
             ).apply { enabled = false }
         }
-    }
-
-    private fun ensureCrossLayerEffectWalls() {
-        if (crossLayerEffectWalls.isNotEmpty()) return
-        val wallTexture = textureCache.get(MazeWallTheme.forLayout(geometry.layout).textureAsset)
-        MazeCrossLayerPlan.links(geometry.layout)
-                .filter { it.effectPassageKey != null }
-                .forEach { link ->
-                    val passage = geometry.passageByKey(requireNotNull(link.effectPassageKey))
-                    val center = geometry.passageCenter(passage)
-                    val size = if (geometry.passageAlongX(passage)) {
-                        Vector3(2f, heightProfile.wallHeight, 0.14f)
-                    } else {
-                        Vector3(0.14f, heightProfile.wallHeight, 2f)
-                    }
-                    crossLayerEffectWalls[link.effectId] = addBox(
-                        contentRoot,
-                        "cross_layer_effect_wall_${link.effectId}",
-                        size,
-                        Vector3(center.x, heightProfile.wallCenterY, center.z),
-                        Color4(0.58f, 0.42f, 1f, 1f),
-                        wallTexture,
-                    ).apply { enabled = false }
-                }
     }
 
     /** Build deferred surfaces and wall runs synchronously for restore/startup fallbacks. */
@@ -397,7 +357,6 @@ private class MazeLayerScene private constructor(
             textureCache: MazeTextureCache,
         ): MazeLayerScene {
             val root = Entity().apply { setName("maze_root") }
-            addSkySphere(root, textureCache)
             // Keep a readable ground plane under the generated cells and the
             // forecourt. The per-cell floor tiles remain on top of it; this
             // fallback prevents unoccupied gaps from reading as a black void
@@ -494,7 +453,6 @@ private class MazeLayerScene private constructor(
 
                 val dynamicWalls = mutableMapOf<String, Entity>()
                 val crossLayerHintMarkers = mutableMapOf<String, Entity>()
-                val crossLayerEffectWalls = mutableMapOf<String, Entity>()
 
                 val authoredOffsetZ = if (layer == MazeLayer.NOW) 0f else -900f
                 val layerRoot = Entity().apply { setName("maze_layer_${layer.name.lowercase()}") }
@@ -504,7 +462,7 @@ private class MazeLayerScene private constructor(
                 return MazeLayerScene(
                     layerRoot, root, geometry, layer, heightProfile, authoredOffsetZ, g1, left, right, g3, key,
                     leftHint, rightHint, exitMarker, routeMarkers, dynamicWalls,
-                    crossLayerHintMarkers, crossLayerEffectWalls, deferWalls, !deferWalls, textureCache,
+                    crossLayerHintMarkers, deferWalls, !deferWalls, textureCache,
                 )
         }
     }
@@ -516,28 +474,27 @@ class MazeScene private constructor(
     private val layers: MutableMap<MazeLayer, MazeLayerScene>,
     private val layerFactories: Map<MazeLayer, () -> MazeLayerScene>,
     private val textureCache: MazeTextureCache,
-    private val futureLayout: MazeLayout,
+    private val themes: Map<MazeLayer, MazeWallTheme>,
+    private var active: MazeLayer,
 ) {
-    private var active: MazeLayer = MazeLayer.NOW
     private var gates = floatArrayOf(0f, 1f, 0f, 0f)
     private var state = MazeState.T0
-    private var closures: Set<String> = emptySet()
     private var linkStates: Set<String> = emptySet()
     private var discoveredHints: Set<String> = emptySet()
-    private var openedEffects: Set<String> = emptySet()
     private var disposed = false
 
-    /** Load the future layer's shared visual resources after the first frame.
+    /** Load the inactive layer's shared visual resources after the first frame.
      * TextureResource.load is synchronous on the SDK side, so each asset is
      * loaded separately with a coroutine yield between assets. This keeps
      * prewarming away from scene composition and makes it idempotent through
      * the scene-lifetime cache.
      */
-    suspend fun prewarmFutureTextures() {
-        val theme = MazeWallTheme.forLayout(futureLayout)
+    suspend fun prewarmInactiveTextures() {
+        val target = active.toggled()
+        val theme = themes.getValue(target)
         val started = SystemClock.elapsedRealtime()
         textureCache.prewarm(listOf(SKY_TEXTURE_ASSET, theme.textureAsset, theme.floorTextureAsset))
-        Log.i(DEMO_GATE_TAG, "texture_prewarm layer=FUTURE elapsed_ms=${SystemClock.elapsedRealtime() - started}")
+        Log.i(DEMO_GATE_TAG, "texture_prewarm layer=$target elapsed_ms=${SystemClock.elapsedRealtime() - started}")
     }
 
     fun dispose() {
@@ -573,8 +530,8 @@ class MazeScene private constructor(
         val scene = requireNotNull(layers[layer])
         scene.setGates(gates[0], gates[1], gates[2], gates[3])
         scene.applyState(state)
-        scene.setDynamicClosures(closures)
-        scene.setCrossLayerState(linkStates, discoveredHints, openedEffects)
+        scene.syncPassageWalls()
+        scene.setCrossLayerState(linkStates, discoveredHints)
         Log.i(DEMO_GATE_TAG, "layer_visual_ready layer=$layer build_ms=${SystemClock.elapsedRealtime() - buildStarted} resident_layers=${layers.size}")
     }
 
@@ -585,28 +542,22 @@ class MazeScene private constructor(
      */
     suspend fun setActiveLayerBatched(layer: MazeLayer) {
         if (active == layer) return
-        val previousLayer = active
         val buildStarted = SystemClock.elapsedRealtime()
+        layers.remove(active)?.root?.destroy(true)
         val created = requireNotNull(layerFactories[layer]?.invoke()) {
             "Maze layer $layer was not prepared"
         }
         created.root.enabled = false
         layers[layer] = created
         root.addChild(created.root)
-        // Publish the target scene before yielding. HMD tracking continues
-        // while wall batches are built, so activeScene() must never observe a
-        // layer key whose visual root has already been destroyed.
         active = layer
-        layers.remove(previousLayer)?.root?.destroy(true)
         Log.i(DEMO_GATE_TAG, "layer_visual_shell_ready layer=$layer resident_layers=${layers.size}")
         created.populateDeferredWallsBatched()
-        layers.forEach { (candidate, scene) ->
-            scene.root.enabled = candidate == layer
-        }
         created.setGates(gates[0], gates[1], gates[2], gates[3])
         created.applyState(state)
-        created.setDynamicClosures(closures)
-        created.setCrossLayerState(linkStates, discoveredHints, openedEffects)
+        created.syncPassageWalls()
+        created.setCrossLayerState(linkStates, discoveredHints)
+        created.root.enabled = true
         Log.i(DEMO_GATE_TAG, "layer_visual_ready layer=$layer build_ms=${SystemClock.elapsedRealtime() - buildStarted} resident_layers=${layers.size}")
     }
 
@@ -629,26 +580,15 @@ class MazeScene private constructor(
 
     fun showCompletedRoute(route: List<String>) = activeScene().showCompletedRoute(route)
 
-    fun setDynamicClosures(next: Set<String>) {
-        closures = next.toSet()
-        layers.values.forEach { layer ->
-            val localKeys = layer.geometry.layout.reconfigurations
-                .filter { it.id in closures || it.closureKey in closures }
-                .map { it.id }
-                .toSet()
-            layer.setDynamicClosures(localKeys)
-        }
-    }
+    fun syncPassageWalls() = layers.values.forEach { it.syncPassageWalls() }
 
     fun setCrossLayerState(
         nextLinks: Set<String>,
         nextHints: Set<String>,
-        nextEffects: Set<String> = emptySet(),
     ) {
         linkStates = nextLinks.toSet()
         discoveredHints = nextHints.toSet()
-        openedEffects = nextEffects.toSet()
-        layers.values.forEach { it.setCrossLayerState(linkStates, discoveredHints, openedEffects) }
+        layers.values.forEach { it.setCrossLayerState(linkStates, discoveredHints) }
     }
 
     suspend fun loadDemoGateAssets() {
@@ -670,19 +610,17 @@ class MazeScene private constructor(
             nowGeometry: MazeWorldGeometry,
             futureGeometry: MazeWorldGeometry,
             heightProfile: MazeHeightProfile = MazeHeightProfile.DEFAULT,
+            initialLayer: MazeLayer = MazeLayer.NOW,
         ): MazeScene {
             val root = Entity().apply { setName("maze_root") }
             val textureCache = MazeTextureCache()
-            val now = MazeLayerScene.create(nowGeometry, MazeLayer.NOW, heightProfile, textureCache = textureCache)
-            root.addChild(now.root)
-            // FUTURE is deliberately created on first toggle. Building both
-            // complete layers during composition exceeds the x86 emulator's
-            // memory budget and causes the low-memory killer to terminate the
-            // app before the first interaction. The logical layout remains
-            // deterministic; only render-resource creation is deferred.
+            addSkySphere(root, textureCache)
+            val initialGeometry = if (initialLayer == MazeLayer.NOW) nowGeometry else futureGeometry
+            val initialScene = MazeLayerScene.create(initialGeometry, initialLayer, heightProfile, textureCache = textureCache)
+            root.addChild(initialScene.root)
             return MazeScene(
                 root = root,
-                layers = mutableMapOf(MazeLayer.NOW to now),
+                layers = mutableMapOf(initialLayer to initialScene),
                 layerFactories = mapOf(
                     MazeLayer.NOW to {
                         MazeLayerScene.create(nowGeometry, MazeLayer.NOW, heightProfile, deferWalls = true, textureCache = textureCache)
@@ -692,8 +630,12 @@ class MazeScene private constructor(
                     },
                 ),
                 textureCache = textureCache,
-                futureLayout = futureGeometry.layout,
-            ).also { it.setActiveLayer(MazeLayer.NOW) }
+                themes = mapOf(
+                    MazeLayer.NOW to MazeWallTheme.forLayout(nowGeometry.layout),
+                    MazeLayer.FUTURE to MazeWallTheme.forLayout(futureGeometry.layout),
+                ),
+                active = initialLayer,
+            )
         }
     }
 }
@@ -726,7 +668,7 @@ class MazeResultScene private constructor(
     val root: Entity,
     private val routeMarkers: Map<String, Entity>,
     private val cursor: Entity,
-    private val route: List<String>,
+    private val route: List<String?>,
     private val cellPositions: Map<String, Vector3>,
 ) {
     private var anchored = false
@@ -756,7 +698,7 @@ class MazeResultScene private constructor(
     }
 
     companion object {
-        fun create(layout: MazeLayout, receipt: MazeCompletionReceipt): MazeResultScene {
+        fun create(layout: MazeLayout, receipt: MazeCompletionReceipt, layer: MazeLayer): MazeResultScene {
             val root = Entity().apply { setName("completion_map") }
             val minCol = layout.cells.minOf { it.col }
             val maxCol = layout.cells.maxOf { it.col }
@@ -772,7 +714,7 @@ class MazeResultScene private constructor(
             val line = Color4(0.26f, 0.37f, 0.38f, 1f)
             val glow = Color4(0.14f, 0.95f, 0.71f, 1f)
             val gold = Color4(0.98f, 0.72f, 0.16f, 1f)
-            val explored = receipt.visitedCells.toSet()
+            val explored = receipt.visitedCells.mapNotNull { MazeRouteCell.parse(it).gridIdIn(layer) }.toSet()
             for (passage in layout.passages) {
                 val a = position(passage.first)
                 val b = position(passage.second)
@@ -794,7 +736,8 @@ class MazeResultScene private constructor(
             }
             val cursor = addBox(root, "route_cursor", Vector3(0.095f, 0.095f, 0.035f),
                 Vector3(0f, 0f, 0.08f), gold).apply { enabled = false }
-            return MazeResultScene(root, markers, cursor, receipt.routeCells, positions)
+            val route = receipt.routeCells.map { MazeRouteCell.parse(it).gridIdIn(layer) }
+            return MazeResultScene(root, markers, cursor, route, positions)
         }
     }
 }

@@ -1,5 +1,26 @@
 package com.example.mazestage.content
 
+internal data class MazeRouteCell(val layer: MazeLayer, val gridId: String) {
+    val key: String get() = "${layer.name}:$gridId"
+
+    fun gridIdIn(layer: MazeLayer): String? = gridId.takeIf { this.layer == layer }
+
+    companion object {
+        fun parse(key: String): MazeRouteCell {
+            val layer = MazeLayer.entries.firstOrNull { key.startsWith("${it.name}:") }
+            return if (layer == null) MazeRouteCell(MazeLayer.NOW, key)
+                else MazeRouteCell(layer, key.substringAfter(':'))
+        }
+    }
+}
+
+internal data class MazeRunProgress(
+    val checkpoint: MazeCheckpoint,
+    val safeCellId: String,
+    val visitedCells: List<String>,
+    val routeCells: List<String>,
+)
+
 /** The generated layout is stored as an opaque, versioned snapshot owned by the layout module. */
 data class MazeSavedLevel(
     val levelIndex: Int,
@@ -106,6 +127,15 @@ data class MazeProgressState(
     }
 
     /** Returns the existing receipt on repeated EXIT events without awarding again. */
+    internal fun completeCurrent(userId: String, progress: MazeRunProgress): Pair<MazeProgressState, MazeCompletionReceipt> {
+        val current = requireNotNull(profile(userId)) { "Unknown maze profile: $userId" }
+        val level = requireNotNull(current.currentLevel) { "No current maze" }
+        val id = completionId(userId, level)
+        current.receipts.firstOrNull { it.receiptId == id }?.let { return this to it }
+        return updateCheckpoint(userId, progress.checkpoint, progress.safeCellId, progress.visitedCells, progress.routeCells)
+            .completeCurrent(userId)
+    }
+
     fun completeCurrent(userId: String): Pair<MazeProgressState, MazeCompletionReceipt> {
         val current = requireNotNull(profile(userId)) { "Unknown maze profile: $userId" }
         val level = requireNotNull(current.currentLevel) { "No current maze" }

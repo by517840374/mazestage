@@ -59,6 +59,26 @@ object MazeCrossLayerPlan {
     fun knownIds(layout: MazeLayout): Set<String> = links(layout).map { it.id }.toSet()
 
     fun knownHintIds(layout: MazeLayout): Set<String> = links(layout).map { it.hintId }.toSet()
+
+    internal fun closedPassages(
+        layout: MazeLayout,
+        layer: MazeLayer,
+        dynamicClosures: Set<String>,
+        openedEffects: Set<String>,
+        effectsEnabled: Boolean,
+    ): Set<String> {
+        val effectsByPassage = if (effectsEnabled && layer == MazeLayer.NOW) {
+            links(layout).mapNotNull { link -> link.effectPassageKey?.let { it to link.effectId } }.toMap()
+        } else emptyMap()
+        val closedPassages = dynamicClosures.filterTo(mutableSetOf()) { ':' in it }
+        layout.reconfigurations.forEach { change ->
+            val effect = effectsByPassage[change.closureKey]
+            val closed = if (effect != null) effect !in openedEffects
+                else change.id in dynamicClosures || change.closureKey in closedPassages
+            if (closed) closedPassages += change.closureKey else closedPassages -= change.closureKey
+        }
+        return closedPassages
+    }
 }
 
 /** Product-graph validation for the first causal link slice. */
@@ -101,13 +121,12 @@ object MazeDualLayerValidator {
 
             val layerLayout = if (current.layer == MazeLayer.NOW) layout else future
             val openEdges = MazeGraph.openEdges(current.state)
+            val closed = MazeCrossLayerPlan.closedPassages(
+                layerLayout, current.layer, current.closures, current.effects, effectsEnabled = true,
+            )
             for (passage in layerLayout.passages) {
                 if (passage.gate != null && passage.gate !in openEdges) continue
-                if (passageBlockedByClosure(layerLayout, passage, current.closures)) continue
-                val effect = links.firstOrNull {
-                    it.effectPassageKey == mazePassageKey(passage) && it.effectId !in current.effects
-                }
-                if (effect != null && current.layer == MazeLayer.NOW) continue
+                if (mazePassageKey(passage) in closed) continue
                 val next = when (current.cell) {
                     passage.first -> passage.second
                     passage.second -> passage.first
@@ -168,7 +187,6 @@ object MazeDualLayerValidator {
                         current.cell,
                         current.effects,
                         nextClosures,
-                        links,
                     )
                 ) {
                     enqueue(current.copy(closures = nextClosures), queue, visited)
@@ -182,14 +200,6 @@ object MazeDualLayerValidator {
         if (visited.add(node)) queue.addLast(node)
     }
 
-    private fun passageBlockedByClosure(
-        layout: MazeLayout,
-        passage: MazePassage,
-        closures: Set<String>,
-    ): Boolean = layout.reconfigurations.any {
-        it.id in closures && it.closureKey == mazePassageKey(passage)
-    }
-
     private fun canReachObjective(
         layout: MazeLayout,
         layer: MazeLayer,
@@ -197,9 +207,10 @@ object MazeDualLayerValidator {
         origin: MazeCell,
         effects: Set<String>,
         closures: Set<String>,
-        links: List<MazeLayerLink>,
     ): Boolean {
         val target = layout.triggerCells.getValue(MazeGraph.nextObjective(state))
+        val open = MazeGraph.openEdges(state)
+        val closed = MazeCrossLayerPlan.closedPassages(layout, layer, closures, effects, effectsEnabled = true)
         val reached = mutableSetOf(origin)
         val queue = ArrayDeque<MazeCell>()
         queue.addLast(origin)
@@ -207,11 +218,8 @@ object MazeDualLayerValidator {
             val current = queue.removeFirst()
             if (current == target) return true
             for (passage in layout.passages) {
-                if (passage.gate != null && passage.gate !in MazeGraph.openEdges(state)) continue
-                if (passageBlockedByClosure(layout, passage, closures)) continue
-                if (layer == MazeLayer.NOW && links.any {
-                        it.effectPassageKey == mazePassageKey(passage) && it.effectId !in effects
-                    }) continue
+                if (passage.gate != null && passage.gate !in open) continue
+                if (mazePassageKey(passage) in closed) continue
                 val next = when (current) {
                     passage.first -> passage.second
                     passage.second -> passage.first

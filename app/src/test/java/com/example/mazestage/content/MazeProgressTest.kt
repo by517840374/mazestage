@@ -7,6 +7,36 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class MazeProgressTest {
+    @Test fun exitSavesTheLatestRouteAndAwardsOnlyOnce() {
+        val user = MazeUserProfile("player", "Player", 21L)
+        val before = MazeProgressState().addProfile(user).saveCurrentLevel(user.userId, level(1, "first"))
+        val exit = MazeRunProgress(
+            checkpoint = MazeCheckpoint(MazeState.T4, MazeNode.E, layer = MazeLayer.FUTURE),
+            safeCellId = "logical:E:0",
+            visitedCells = listOf("NOW:4,0", "FUTURE:4,0", "FUTURE:8,7"),
+            routeCells = listOf("NOW:4,0", "FUTURE:4,0", "FUTURE:8,7"),
+        )
+        val (after, receipt) = before.completeCurrent(user.userId, exit)
+        assertEquals(exit.routeCells, receipt.routeCells)
+        assertEquals(exit.checkpoint, after.profile(user.userId)?.currentLevel?.checkpoint)
+        assertEquals(receipt, after.pendingReceipt(user.userId))
+        val (repeated, secondReceipt) = after.completeCurrent(user.userId, exit)
+        assertEquals(receipt, secondReceipt)
+        assertEquals(after, repeated)
+        assertEquals(1, repeated.profile(user.userId)?.fragments)
+    }
+
+    @Test fun routeCellsDistinguishLayersAndReadOldUnqualifiedCoordinates() {
+        val legacy = MazeRouteCell.parse("4,0")
+        val now = MazeRouteCell.parse("NOW:4,0")
+        val future = MazeRouteCell.parse("FUTURE:4,0")
+        assertEquals(now, legacy)
+        assertEquals("NOW:4,0", legacy.key)
+        assertEquals("FUTURE:4,0", future.key)
+        assertEquals("4,0", future.gridIdIn(MazeLayer.FUTURE))
+        assertEquals(null, future.gridIdIn(MazeLayer.NOW))
+    }
+
     private fun level(index: Int, hash: String, state: MazeState = MazeState.T0) = MazeSavedLevel(
         levelIndex = index,
         seed = index.toLong(),

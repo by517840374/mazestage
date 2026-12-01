@@ -11,7 +11,7 @@ import kotlin.math.sqrt
 private const val TAG = "MazeStage"
 private const val GATE_SECONDS = 0.85f
 private const val WALL_SECONDS = 0.8f
-private const val COMPLETION_REVEAL_MS = 1_800L
+internal const val COMPLETION_REVEAL_MS = 1_800L
 private const val DEBUG_REPLAY_SPEED = 1.6f
 private const val DEBUG_REPLAY_FRAME_MS = 50L
 
@@ -47,7 +47,7 @@ private data class DebugReplayState(
 )
 
 /** Main-thread app runtime. The headset and joystick both feed one virtual player position. */
-class MazeSession(
+internal class MazeSession(
     val scene: MazeScene,
     val model: MazeModel,
     var geometry: MazeWorldGeometry,
@@ -61,8 +61,8 @@ class MazeSession(
     initialLinkStates: List<String> = emptyList(),
     initialDiscoveredHints: List<String> = emptyList(),
     initialOpenedLayerEffects: List<String> = emptyList(),
-    private val saveProgress: (MazeCheckpoint, String, List<String>, List<String>) -> Unit,
-    private val onCompleted: () -> Unit = {},
+    private val saveProgress: (MazeRunProgress) -> Unit,
+    private val onCompleted: (MazeRunProgress) -> Unit,
     initialPace: WalkPace = WalkPace.STANDARD,
     private val savePace: (WalkPace) -> Unit = {},
     futureGeometry: MazeWorldGeometry? = null,
@@ -76,16 +76,13 @@ class MazeSession(
     var player: MazePoint = startPoint
         private set
     private var lastLoggedPlayer = player
-    private val visitedCells = initialVisitedCells.toMutableSet()
-    private val routeCells = initialRouteCells.toMutableList()
-    private var lastCellId: String? = initialRouteCells.lastOrNull()
+    private val visitedCells = initialVisitedCells.mapTo(mutableSetOf()) { MazeRouteCell.parse(it).key }
+    private val routeCells = initialRouteCells.mapTo(mutableListOf()) { MazeRouteCell.parse(it).key }
+    private var lastCell: MazeRouteCell? = routeCells.lastOrNull()?.let(MazeRouteCell::parse)
     var pace: WalkPace = initialPace
         private set
     var activeLayer: MazeLayer = initialLayer
         private set
-
-    /** True while the target visual layer is being assembled in batches. */
-    val isLayerSwitching: Boolean get() = layerSwitchInProgress
 
     val activeCrossLayerLinks: Set<String> get() = activeLinkStates.toSet()
     val discoveredCrossLayerHints: Set<String> get() = discoveredHints.toSet()
@@ -99,10 +96,10 @@ class MazeSession(
 
     private var lastRoom: MazeNode = startNode
     private var physical: MazePoint? = null
+    private var latestHeadsetRotation: Quat? = null
     private var lastMs = 0L
     private var transition: MazeTransition? = null
     private var phase: MotionPhase? = null
-    private var completionRevealUntilMs: Long? = null
     private var debugReplay: DebugReplayState? = null
     private val visitedJunctions = mutableSetOf<String>()
     private var observedReconfigurationCount = initialDynamicClosures.size
@@ -139,12 +136,10 @@ class MazeSession(
     init {
         geometry = requireNotNull(layerGeometries[activeLayer])
         scene.setActiveLayer(activeLayer)
-        geometry.setDynamicClosures(activeDynamicClosures)
-        if (crossLayerEffectsEnabled) geometry.setCrossLayerEffects(openedLayerEffects)
-        scene.setDynamicClosures(activeDynamicClosures)
+        syncPassageWalls()
         scene.setGates(g1Open, leftOpen, rightOpen, g3Open)
         scene.applyState(model.state)
-        scene.setCrossLayerState(activeLinkStates, discoveredHints, openedLayerEffects)
+        scene.setCrossLayerState(activeLinkStates, discoveredHints)
         // A checkpoint can place the player directly on P2. Treat that as an
         // occupied trigger until they leave, so restore does not reverse W2.
         for (trigger in MazeTrigger.entries) {
@@ -155,24 +150,23 @@ class MazeSession(
     /** Switch layers only at a stable point; the current Phase-B links are
      * additive hints and never mutate the core gate graph. */
     suspend fun toggleLayer(): Boolean {
-        if (model.completed || transition != null || physical == null || layerSwitchInProgress) return false
+        if (model.completed || transition != null || physical == null || layerSwitchInProgress || debugReplay != null) return false
         if (geometry.cellAt(player) == null && !geometry.entrance.approachBounds.contains(player)) return false
         layerSwitchInProgress = true
         return try {
-            val oldGeometry = geometry
             val nextLayer = activeLayer.toggled()
             val nextGeometry = requireNotNull(layerGeometries[nextLayer])
-            val mappedPoint = MazeLayerMapping.point(oldGeometry, nextGeometry, player)
+            val mappedPoint = MazeLayerMapping.point(geometry, nextGeometry, player)
+            scene.setActiveLayerBatched(nextLayer)
             activeLayer = nextLayer
             geometry = nextGeometry
+            player = mappedPoint
             layerRevision += 1
             layerSwitchCount += 1
-            geometry.setDynamicClosures(activeDynamicClosures)
-            if (crossLayerEffectsEnabled) geometry.setCrossLayerEffects(openedLayerEffects)
-            scene.setActiveLayerBatched(activeLayer)
-            player = mappedPoint
-            discoverCrossLayerHints()
+            latestHeadsetRotation?.let(scene::alignToHeadset)
             physical?.let { scene.placeForPlayer(it.x, it.z, player) }
+            recordPlayerCell()
+            discoverCrossLayerHints(saveImmediately = false)
             persist()
             Log.i(TAG, "layer_switched layer=$activeLayer revision=$layerRevision player=${player.x},${player.z} switches=$layerSwitchCount")
             true
@@ -181,14 +175,13 @@ class MazeSession(
         }
     }
 
-    suspend fun onTracking(
+    fun onTracking(
         headsetPosition: Vector3,
         headsetRotation: Quat,
         stickX: Float,
         stickY: Float,
         resetPressed: Boolean,
         paceTogglePressed: Boolean,
-        layerTogglePressed: Boolean,
         nowMs: Long,
         allowMovement: Boolean = true,
     ) {
@@ -197,16 +190,15 @@ class MazeSession(
             Log.w(TAG, "hmd_tracking_invalid transition=${transition?.trigger}")
             return
         }
-        if (model.completed) {
-            val revealUntil = completionRevealUntilMs
-            if (revealUntil != null && nowMs >= revealUntil) {
-                completionRevealUntilMs = null
-                onCompleted()
-            }
+        if (model.completed) return
+        val currentPhysical = MazePoint(headsetPosition.x, headsetPosition.z)
+        latestHeadsetRotation = headsetRotation
+        if (layerSwitchInProgress) {
+            physical = currentPhysical
+            lastMs = nowMs
             return
         }
         scene.alignToHeadset(headsetRotation)
-        val currentPhysical = MazePoint(headsetPosition.x, headsetPosition.z)
         if (!allowMovement) {
             physical = currentPhysical
             lastMs = nowMs
@@ -227,7 +219,6 @@ class MazeSession(
             savePace(pace)
             Log.i(TAG, "walk_pace_changed pace=$pace speed=${pace.metersPerSecond}")
         }
-        if (layerTogglePressed) toggleLayer()
         val previous = physical
         if (previous == null) {
             physical = currentPhysical
@@ -272,7 +263,7 @@ class MazeSession(
      * ControllerTrackingProvider path used by release builds.
      */
     fun startDebugReplay(nowMs: Long): Boolean {
-        if (!BuildConfig.DEBUG || model.completed || transition != null) return false
+        if (!BuildConfig.DEBUG || model.completed || transition != null || layerSwitchInProgress) return false
         debugReplay = DebugReplayState(lastMs = nowMs)
         Log.i(TAG, "debug_replay_started route=P1-K-P2-P3-EXIT state=${model.state} layer=$activeLayer")
         return true
@@ -355,19 +346,7 @@ class MazeSession(
             Log.d(TAG, "player_moved x=${player.x} z=${player.z} state=${model.state}")
         }
         scene.placeForPlayer(currentPhysical.x, currentPhysical.z, player)
-        geometry.cellAt(player)?.let { cell ->
-            val cellId = "${cell.col},${cell.row}"
-            if (cellId != lastCellId) {
-                lastCellId = cellId
-                visitedCells.add(cellId)
-                routeCells.add(cellId)
-                if (geometry.layout.isJunction(cell)) {
-                    visitedJunctions += "${activeLayer.name}:$cellId"
-                    Log.d(TAG, "junction_encountered layer=$activeLayer cell=$cellId total=${visitedJunctions.size}")
-                }
-                persist()
-            }
-        }
+        val cellChanged = recordPlayerCell()
         updateReconfigurationTriggers()
         discoverCrossLayerHints()
         applyHiddenReconfigurations(headsetRotation)
@@ -390,15 +369,29 @@ class MazeSession(
                     Log.i(TAG, "transition_committed trigger=${event.transition.trigger} from=${event.transition.from} to=${event.transition.to} player=${player.x},${player.z}")
                 }
                 MazeEvent.Completed -> {
+                    onCompleted(progressSnapshot())
                     scene.showCompletedRoute(routeCells)
-                    persist()
                     Log.i(TAG, "exit_reached player=${player.x},${player.z} state=${model.state}")
                     Log.i(TAG, "decision_summary static=${decisionStats.staticJunctionsVisited} dynamic=${decisionStats.dynamicReconfigurations} weighted=${decisionStats.weightedDecisionCount} layer_switches=${decisionStats.layerSwitches}")
-                    completionRevealUntilMs = nowMs + COMPLETION_REVEAL_MS
                 }
                 null -> Unit
             }
         }
+        if (cellChanged && !model.completed) persist()
+    }
+
+    private fun recordPlayerCell(): Boolean {
+        val cell = geometry.cellAt(player) ?: return false
+        val entry = MazeRouteCell(activeLayer, "${cell.col},${cell.row}")
+        if (entry == lastCell) return false
+        lastCell = entry
+        visitedCells += entry.key
+        routeCells += entry.key
+        if (geometry.layout.isJunction(cell)) {
+            visitedJunctions += entry.key
+            Log.d(TAG, "junction_encountered layer=$activeLayer cell=${entry.gridId} total=${visitedJunctions.size}")
+        }
+        return true
     }
 
     private fun distanceSquared(a: MazePoint, b: MazePoint): Float {
@@ -412,13 +405,14 @@ class MazeSession(
         model.reset()
         transition = null
         phase = null
-        completionRevealUntilMs = null
+        activeLayer = MazeLayer.NOW
+        geometry = requireNotNull(layerGeometries[activeLayer])
         player = geometry.entrance.spawn
         lastLoggedPlayer = player
         lastRoom = MazeNode.S
         visitedCells.clear()
         routeCells.clear()
-        lastCellId = null
+        lastCell = null
         visitedJunctions.clear()
         observedReconfigurationCount = 0
         layerSwitchCount = 0
@@ -427,20 +421,17 @@ class MazeSession(
         activeLinkStates.clear()
         discoveredHints.clear()
         openedLayerEffects.clear()
-        activeLayer = MazeLayer.NOW
-        geometry = requireNotNull(layerGeometries[activeLayer])
         layerRevision = 0
-        geometry.setDynamicClosures(emptySet())
-        if (crossLayerEffectsEnabled) geometry.setCrossLayerEffects(emptySet())
+        syncPassageWalls()
         scene.setActiveLayer(activeLayer)
-        scene.setDynamicClosures(emptySet())
         g1Open = 0f
         leftOpen = 1f
         rightOpen = 0f
         g3Open = 0f
         scene.setGates(g1Open, leftOpen, rightOpen, g3Open)
         scene.applyState(model.state)
-        scene.setCrossLayerState(activeLinkStates, discoveredHints, openedLayerEffects)
+        scene.setCrossLayerState(activeLinkStates, discoveredHints)
+        latestHeadsetRotation?.let(scene::alignToHeadset)
         currentPhysical?.let { scene.placeForPlayer(it.x, it.z, player) }
         persist()
         Log.i(TAG, "maze_reset player=${player.x},${player.z}")
@@ -539,7 +530,10 @@ class MazeSession(
     }
 
     private fun persist() {
-        if (model.pendingTransition != null) return
+        if (model.pendingTransition == null) saveProgress(progressSnapshot())
+    }
+
+    private fun progressSnapshot(): MazeRunProgress {
         val safeNode = geometry.roomAt(player) ?: when (model.state) {
             MazeState.T0 -> MazeNode.S
             MazeState.T1, MazeState.T2, MazeState.T3 -> MazeNode.H
@@ -548,16 +542,28 @@ class MazeSession(
         val safeCellId = geometry.cellAt(player)?.let { cell ->
             if (activeLayer == MazeLayer.NOW) "${cell.col},${cell.row}"
             else "logical:${MazeLogicalCells.id(geometry.layout, cell)}"
-        } ?: if (activeLayer == MazeLayer.NOW) lastCellId ?: "entrance" else "entrance"
-        saveProgress(model.checkpoint(safeNode).copy(
-            dynamicClosures = activeDynamicClosures.toList(),
-            layer = activeLayer,
-            layerRevision = layerRevision,
-            linkStates = activeLinkStates.toList(),
-            discoveredHints = discoveredHints.toList(),
-            openedLayerEffects = openedLayerEffects.toList(),
-        ), safeCellId,
-            visitedCells.toList(), routeCells.toList())
+        } ?: lastCell?.gridIdIn(MazeLayer.NOW)?.takeIf { activeLayer == MazeLayer.NOW } ?: "entrance"
+        return MazeRunProgress(
+            checkpoint = model.checkpoint(safeNode).copy(
+                dynamicClosures = activeDynamicClosures.toList(),
+                layer = activeLayer,
+                layerRevision = layerRevision,
+                linkStates = activeLinkStates.toList(),
+                discoveredHints = discoveredHints.toList(),
+                openedLayerEffects = openedLayerEffects.toList(),
+            ),
+            safeCellId = safeCellId,
+            visitedCells = visitedCells.toList(),
+            routeCells = routeCells.toList(),
+        )
+    }
+
+    private fun syncPassageWalls() {
+        layerGeometries.values.forEach { world ->
+            world.setDynamicClosures(activeDynamicClosures)
+            if (crossLayerEffectsEnabled) world.setCrossLayerEffects(openedLayerEffects)
+        }
+        scene.syncPassageWalls()
     }
 
     private fun activateCrossLayerLinks(trigger: MazeTrigger) {
@@ -568,12 +574,12 @@ class MazeSession(
             .filter { activeLinkStates.add(it) }
             .isNotEmpty()
         if (changed) {
-            scene.setCrossLayerState(activeLinkStates, discoveredHints, openedLayerEffects)
+            scene.setCrossLayerState(activeLinkStates, discoveredHints)
             Log.i(TAG, "cross_layer_links_activated links=$activeLinkStates")
         }
     }
 
-    private fun discoverCrossLayerHints() {
+    private fun discoverCrossLayerHints(saveImmediately: Boolean = true) {
         if (!crossLayerEffectsEnabled) return
         val cell = geometry.cellAt(player) ?: return
         val changed = crossLayerLinks
@@ -586,9 +592,9 @@ class MazeSession(
             crossLayerLinks
                 .filter { it.hintId in discoveredHints && it.effectPassageKey != null }
                 .forEach { openedLayerEffects += it.effectId }
-            geometry.setCrossLayerEffects(openedLayerEffects)
-            scene.setCrossLayerState(activeLinkStates, discoveredHints, openedLayerEffects)
-            persist()
+            syncPassageWalls()
+            scene.setCrossLayerState(activeLinkStates, discoveredHints)
+            if (saveImmediately) persist()
             Log.i(TAG, "cross_layer_hints_discovered hints=$discoveredHints")
         }
     }
@@ -618,7 +624,13 @@ class MazeSession(
             if (distance < 3f || dot > 0.2f) continue
             if (abs(player.x - center.x) < 1.2f && abs(player.z - center.z) < 1.2f) continue
             val objectiveCell = geometry.layout.triggerCells.getValue(MazeGraph.nextObjective(model.state))
-            if (!geometry.canReach(player, objectiveCell, openEdgesNow(), change.closureKey)) {
+            val nextClosedPassages = MazeCrossLayerPlan.closedPassages(
+                geometry.layout, activeLayer, activeDynamicClosures + change.id,
+                openedLayerEffects, crossLayerEffectsEnabled,
+            )
+            val closesPassage = change.closureKey in nextClosedPassages &&
+                change.closureKey !in geometry.closedPassageKeys
+            if (closesPassage && !geometry.canReach(player, objectiveCell, openEdgesNow(), change.closureKey)) {
                 // A remote wall may still be the only return edge from the
                 // player's current branch. Keep it pending until the player
                 // has crossed back to a component with a valid objective path.
@@ -628,8 +640,7 @@ class MazeSession(
             activeDynamicClosures += change.id
             readyReconfigurations.remove(change.id)
             observedReconfigurationCount += 1
-            geometry.setDynamicClosures(activeDynamicClosures)
-            scene.setDynamicClosures(activeDynamicClosures)
+            syncPassageWalls()
             persist()
             Log.i(TAG, "hidden_reconfiguration_committed id=${change.id} closure=${change.closureKey} observed=$observedReconfigurationCount weighted=${decisionStats.weightedDecisionCount}")
         }

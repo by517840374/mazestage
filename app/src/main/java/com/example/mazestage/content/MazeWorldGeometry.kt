@@ -20,6 +20,8 @@ class MazeWorldGeometry(
     private var dynamicClosures: Set<String> = emptySet()
     private var openedCrossLayerEffects: Set<String> = emptySet()
     private var crossLayerEffectsConfigured: Boolean = false
+    internal var closedPassageKeys: Set<String> = emptySet()
+        private set
 
     private data class Rect(val minX: Float, val maxX: Float, val minZ: Float, val maxZ: Float) {
         fun contains(point: MazePoint) = point.x in minX..maxX && point.z in minZ..maxZ
@@ -41,16 +43,20 @@ class MazeWorldGeometry(
     fun passageByKey(key: String): MazePassage = passages.first { mazePassageKey(it) == key }
 
     fun setDynamicClosures(closures: Set<String>) {
-        // Persisted checkpoints use stable reconfiguration ids. Accept the
-        // legacy passage keys as well so old saves remain readable.
-        dynamicClosures = closures.mapNotNull { value ->
-            layout.reconfigurations.firstOrNull { it.id == value }?.closureKey ?: value
-        }.toSet()
+        dynamicClosures = closures.toSet()
+        updateClosedPassages()
     }
 
     fun setCrossLayerEffects(effects: Set<String>) {
         crossLayerEffectsConfigured = true
         openedCrossLayerEffects = effects.toSet()
+        updateClosedPassages()
+    }
+
+    private fun updateClosedPassages() {
+        closedPassageKeys = MazeCrossLayerPlan.closedPassages(
+            layout, layer, dynamicClosures, openedCrossLayerEffects, crossLayerEffectsConfigured,
+        )
     }
 
     private fun connector(passage: MazePassage): Rect {
@@ -226,12 +232,11 @@ class MazeWorldGeometry(
         passage: MazePassage,
         openEdges: Set<MazeEdge>,
         blockedKey: String?,
-    ): Boolean = mazePassageKey(passage) != blockedKey &&
-        (passage.gate == null || passage.gate in openEdges) &&
-        mazePassageKey(passage) !in dynamicClosures &&
-        (!crossLayerEffectsConfigured || layer != MazeLayer.NOW || MazeCrossLayerPlan.links(layout).none { link ->
-            link.effectPassageKey == mazePassageKey(passage) && link.effectId !in openedCrossLayerEffects
-        })
+    ): Boolean {
+        val key = mazePassageKey(passage)
+        return key != blockedKey && (passage.gate == null || passage.gate in openEdges) &&
+            key !in closedPassageKeys
+    }
 
     /** Merge adjacent floor cells to keep the Stage entity count bounded. */
     val floorRuns: List<MazeFloorRun> by lazy {

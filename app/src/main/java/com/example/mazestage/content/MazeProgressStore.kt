@@ -93,6 +93,13 @@ class MazeProgressStore(context: Context) {
         return receipt
     }
 
+    @Synchronized internal fun completeCurrent(userId: String, progress: MazeRunProgress): MazeCompletionReceipt {
+        val before = load()
+        val (after, receipt) = before.completeCurrent(userId, progress)
+        if (after !== before) persist(after)
+        return receipt
+    }
+
     @Synchronized fun markReceiptViewed(receiptId: String): MazeCompletionReceipt =
         markReceiptViewed(requireNotNull(load().activeUserId) { "Select a maze profile first" }, receiptId)
 

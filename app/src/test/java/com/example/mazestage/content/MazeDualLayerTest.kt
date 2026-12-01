@@ -100,11 +100,21 @@ class MazeDualLayerTest {
         val layout = MazeGenerator.generate(991L)
         val link = MazeCrossLayerPlan.links(layout).first { it.effectPassageKey != null }
         val world = MazeWorldGeometry(layout)
-        val passage = world.passageByKey(requireNotNull(link.effectPassageKey))
+        val edge = requireNotNull(link.effectPassageKey)
+        val change = layout.reconfigurations.first { it.closureKey == edge }
+        val passage = world.passageByKey(edge)
         val center = world.passageCenter(passage)
         world.setCrossLayerEffects(emptySet())
+        assertTrue(edge in world.closedPassageKeys)
         assertTrue(!world.isWalkable(center, MazeGraph.openEdges(MazeState.T4)))
+        world.setDynamicClosures(setOf(change.id, edge))
         world.setCrossLayerEffects(setOf(link.effectId))
+        assertTrue(edge !in world.closedPassageKeys)
         assertTrue(world.isWalkable(center, MazeGraph.openEdges(MazeState.T4)))
+
+        val oldWorld = MazeWorldGeometry(layout)
+        assertTrue(edge !in oldWorld.closedPassageKeys)
+        oldWorld.setDynamicClosures(setOf(change.id))
+        assertTrue(edge in oldWorld.closedPassageKeys)
     }
 }
