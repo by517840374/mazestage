@@ -1,6 +1,6 @@
 # MazeStage 工程交接
 
-- 最新交接先读 [双层运行时修复（2026-12-01）](docs/handoff-20261201-runtime.md)，其中有实现提交、已修问题、模拟器复测数据和真机待验证项。
+- 最新环境改动见 [两层视觉与入口前庭（2026-12-01）](evidence/layer-visual-forecourt-20261201.md)。运行修复、切层性能历史和真机待验证项见 [双层运行时修复（2026-12-01）](docs/handoff-20261201-runtime.md)。
 
 - 工程根是本文件所在目录；迁移说明见 `docs/porting.md`，当前俯视图见 `docs/maze-layout-v2.svg`。
 - 当前应用是 PICO Spatial SDK BOM 6.2.8 的第一人称种子迷宫原型。`MazeLayout.kt`、`MazeGenerator.kt` 定义并校验每关 37–50 格布局、30–50 次有效路线判断和至少 28 步最短解；`MazeWorldGeometry.kt` 用该布局计算碰撞与墙体，`MazeScene.kt` 构建可见场景。`MazeGeometry.kt` 保留旧固定图，`python art/render_maze_map.py` 仅更新固定图图示。

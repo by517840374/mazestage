@@ -234,6 +234,8 @@ object MazeLayoutCodec {
     }
 }
 
+internal const val ENTRANCE_HALF_WIDTH = 1f
+
 internal fun entranceFor(start: MazeCell, side: EntranceSide): MazeEntrance {
     val doorway = MazePoint(start.center.x, start.center.z + 1f)
     val xOffset = if (side == EntranceSide.LEFT) 2.5f else -2.5f

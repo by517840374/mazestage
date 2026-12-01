@@ -6,6 +6,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MazeWorldGeometryTest {
+    @Test fun forecourtReturnsCloseOffTheFrontOutsideTheDoorInBothLayers() {
+        for (seed in 1L..4L) {
+            val now = MazeGenerator.generate(seed)
+            val worlds = listOf(MazeWorldGeometry(now), MazeWorldGeometry(MazeLayerVariant.future(now), MazeLayer.FUTURE))
+            for (world in worlds) {
+                val entrance = world.entrance
+                val door = entrance.doorway
+                val outsideDoor = MazePoint(entrance.spawn.x, door.z - 0.35f)
+                assertTrue(entrance.approachBounds.contains(outsideDoor))
+                assertFalse(world.isWalkable(outsideDoor, emptySet()))
+                assertTrue(world.isWalkable(MazePoint(door.x, outsideDoor.z), emptySet()))
+
+                val walls = world.forecourtWalls(thickness = 0.22f)
+                val frontReturn = walls.single { it.alongX && it.center.z < door.z }
+                val nearEnd = if (entrance.side == EntranceSide.LEFT) {
+                    frontReturn.center.x - frontReturn.length / 2f
+                } else {
+                    frontReturn.center.x + frontReturn.length / 2f
+                }
+                val direction = if (entrance.side == EntranceSide.LEFT) 1f else -1f
+                assertEquals(door.x + direction * ENTRANCE_HALF_WIDTH, nearEnd, 0.001f)
+            }
+        }
+    }
+
     @Test fun generatedEntrancesJoinTheStartWithoutOpeningOtherWalls() {
         for (seed in 0L until 128L) {
             val world = MazeWorldGeometry(MazeGenerator.generate(seed))

@@ -70,11 +70,41 @@ class MazeWorldGeometry(
     }
 
     fun isWalkable(point: MazePoint, openEdges: Set<MazeEdge>): Boolean =
-        entrance.approachBounds.contains(point) ||
+        (entrance.approachBounds.contains(point) &&
+            (point.z >= entrance.doorway.z ||
+                abs(point.x - entrance.doorway.x) <= ENTRANCE_HALF_WIDTH - MazeGeometry.PLAYER_RADIUS)) ||
             cells.any { cellRect(it).inset(MazeGeometry.PLAYER_RADIUS).contains(point) } ||
             passages.any {
                 passageAllowed(it, openEdges, null) && connector(it).contains(point)
             }
+
+    /** Inner faces of the low walls follow the approach bounds; the front returns meet the doorposts. */
+    internal fun forecourtWalls(thickness: Float): List<MazeWallRun> {
+        val bounds = entrance.approachBounds
+        val door = entrance.doorway
+        val halfThickness = thickness / 2f
+        val front = door.z - thickness
+        val depth = bounds.maxZ - front
+        val sideZ = (front + bounds.maxZ) / 2f
+        val minX = bounds.minX - thickness
+        val maxX = bounds.maxX + thickness
+        return buildList {
+            add(MazeWallRun(MazePoint(minX + halfThickness, sideZ), depth, false))
+            add(MazeWallRun(MazePoint(maxX - halfThickness, sideZ), depth, false))
+            add(MazeWallRun(
+                MazePoint((minX + maxX) / 2f, bounds.maxZ + halfThickness), maxX - minX, true,
+            ))
+            val leftPost = door.x - ENTRANCE_HALF_WIDTH
+            val rightPost = door.x + ENTRANCE_HALF_WIDTH
+            val frontZ = door.z - halfThickness
+            if (bounds.minX < leftPost) {
+                add(MazeWallRun(MazePoint((bounds.minX + leftPost) / 2f, frontZ), leftPost - bounds.minX, true))
+            }
+            if (rightPost < bounds.maxX) {
+                add(MazeWallRun(MazePoint((rightPost + bounds.maxX) / 2f, frontZ), bounds.maxX - rightPost, true))
+            }
+        }
+    }
 
     fun move(start: MazePoint, dx: Float, dz: Float, openEdges: Set<MazeEdge>): MazePoint {
         if (!dx.isFinite() || !dz.isFinite()) return start

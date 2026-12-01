@@ -111,9 +111,11 @@ PICO Emulator 的 W/A/S/D 当前用于平移模拟头显，**不是本应用的�
 
 依据：PICO SDK 6.2 自带文档 `spatial-design_security-protection.md`（Spatial safe mode）和 `spatial-toolkit_pico-emulator_what-is-pico-emulator.md`（手柄按键模式）；换机后可在该机安装的 SDK 文档目录查阅。
 
-## 更换墙体主题
+## 两层环境材质
 
-`MazeWallTheme.forLayout` 根据关卡种子稳定选择“青藤古墙”或“洁净科技”；旧固定图始终使用古青主题。墙面和地面各有一套边缘连续的 1024×1024 PNG，位于 `app/src/main/assets/textures/`：`ancient_celadon_wall_tile.png` + `ancient_celadon_floor_tile.png`，以及 `clean_tech_wall_tile.png` + `clean_tech_floor_tile.png`。地板按约 2 米宽度分段铺贴，避免整条走廊被拉伸成一张图；入口观察区也使用对应地板材质。Rings 原图、生成输入和拼接预览保存在 `art/materials/`。调整 `MazeWallTheme` 的贴图路径或选择规则后重新构建 APK 即可更换主题。
+`MazeLayerTheme` 按时间层配置画面。NOW 使用青绿色古石、灰绿石板、入口藤蔓和炭青天幕。FUTURE 使用灰紫墙体、月灰蓝石板和雾紫天幕。前庭与迷宫内部共用地板材质，在门槛处拼接。出生区的 0.95 米石墙沿左右和后方移动边界围合，前端收至门柱，门洞保持可通行。首次进关和 360° 水波重建共用这些表面。
+
+源图、运行纹理和重建方法见 [材质说明](art/materials/README.md)。验证见 [两层视觉与入口前庭](evidence/layer-visual-forecourt-20261201.md)。
 
 ### 墙体高度实验
 
@@ -121,7 +123,7 @@ PICO Emulator 的 W/A/S/D 当前用于平移模拟头显，**不是本应用的�
 
 要切换实验档位，修改 `MazeHeightProfile.DEFAULT` 后重新构建即可。6.0 m 档是高墙压力测试，不建议直接作为最终全图高度；真机确认视野遮挡、天空可见度、舒适度和性能后，再决定是否把高墙只用于外围与英雄地标。
 
-天空球、地板和墙体只影响视觉，不改变碰撞、触发体或可达路径。天空球现在使用 Rings CLI `gpt-image-2-6-openai` 生成的古青玉色云层贴图 `app/src/main/assets/textures/celadon_memory_sky.png`，由 `MazeScene.addSkySphere` 以双面 Unlit 材质加载；生成输入、任务结果和可移植副本在 `art/generated/gpt-image-2-6-sky-payload.json`、`art/generated/celadon_memory_sky_gpt26.png`。验证截图见 `evidence/sky-celadon-now-20261124.png` 与 `evidence/sky-celadon-future-20261124.png`。迷宫地板下还有环境地面兜底，避免不同渲染器或视角下露出黑色清屏；金色踏板、升门和绿色出口标记仍由独立材质表达。环境与雾效分阶段方案见 [环境视觉与雾效方案](docs/environment-visual-plan.md)，迷宫路线见 [行动路径方案](docs/maze-path-design.md)。当前还没有应用内的实时主题切换按钮。
+天空球继续使用双面 Unlit 材质，两个天空以原 `celadon_memory_sky.png` 为源图分别调色。场景根保留当前时间层的天空实体。金色踏板、升门和绿色出口标记使用独立材质。迷宫路线见 [行动路径方案](docs/maze-path-design.md)。
 
 Tripo3D Demo 资产先采用 H 系列 `v3.1-20260211` + `smart_low_poly` 的低成本方案；H 标准贴图约 20 credits，智能低模附加 10 credits。首个做旧藤蔓门已生成到 `art/generated/tripo/now_vine_gate_h_weathered.glb`，只作为视觉装饰候选，暂不接管入口碰撞。P2 资产成本约 110 credits，留到最终确认的关键英雄资产；预算和生成记录见 [Tripo 接入评估](docs/next-session-and-tripo-integration.md)。
 

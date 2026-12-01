@@ -58,8 +58,9 @@ internal class MazeScanTransition(
     }
     private val bands = mutableMapOf<Int, Entity>()
     private val crest = createRing("ripple_crest", 0.009f,
-        if (layer == MazeLayer.NOW) Color4(0.20f, 0.95f, 0.67f, 1f) else Color4(0.22f, 0.77f, 1f, 1f))
-    private val wake = createRing("ripple_wake", 0.007f, Color4(0.085f, 0.27f, 0.31f, 1f))
+        if (layer == MazeLayer.NOW) Color4(0.45f, 0.79f, 0.70f, 1f) else Color4(0.67f, 0.61f, 0.91f, 1f))
+    private val wake = createRing("ripple_wake", 0.007f,
+        if (layer == MazeLayer.NOW) Color4(0.24f, 0.42f, 0.38f, 1f) else Color4(0.37f, 0.33f, 0.53f, 1f))
     private var readyThrough = -1
     private var finishRadius: Float? = null
 

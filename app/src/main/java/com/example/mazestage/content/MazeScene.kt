@@ -16,7 +16,7 @@ import com.pico.spatial.core.math.Vector3
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.yield
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -25,24 +25,43 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val DEMO_GATE_ASSET = "asset://models/now_vine_gate_h_weathered.glb"
-private const val SKY_TEXTURE_ASSET = "textures/celadon_memory_sky.png"
 private const val DEMO_GATE_TAG = "MazeStage"
 
-enum class MazeWallTheme(val label: String, val textureAsset: String, val floorTextureAsset: String) {
-    ANCIENT(
-        "青藤古墙",
+internal enum class MazeLayerTheme(
+    val label: String,
+    val wallAsset: String,
+    val floorAsset: String,
+    val skyAsset: String,
+    val ground: Color4,
+    val ceiling: Color4,
+    val guide: Color4,
+    val wallAccentAsset: String? = null,
+) {
+    NOW(
+        "青藤青石",
         "textures/ancient_celadon_wall_tile.png",
-        "textures/ancient_celadon_floor_tile.png",
+        "textures/now_stone_floor.png",
+        "textures/now_celadon_sky.png",
+        Color4(0.31f, 0.36f, 0.34f, 1f),
+        Color4(0.35f, 0.41f, 0.39f, 1f),
+        Color4(0.46f, 0.68f, 0.60f, 1f),
+        "textures/now_ivy_wall.png",
     ),
-    TECH(
-        "洁净科技",
-        "textures/clean_tech_wall_tile.png",
-        "textures/clean_tech_floor_tile.png",
+    FUTURE(
+        "灰紫梦核",
+        "textures/future_mist_wall.png",
+        "textures/future_moonstone_floor.png",
+        "textures/future_violet_sky.png",
+        Color4(0.44f, 0.46f, 0.56f, 1f),
+        Color4(0.51f, 0.52f, 0.61f, 1f),
+        Color4(0.65f, 0.57f, 0.79f, 1f),
     );
 
     companion object {
-        fun forLayout(layout: MazeLayout): MazeWallTheme =
-            if (layout.seed == 0L || (layout.seed and 1L) == 0L) ANCIENT else TECH
+        fun forLayer(layer: MazeLayer): MazeLayerTheme = when (layer) {
+            MazeLayer.NOW -> NOW
+            MazeLayer.FUTURE -> FUTURE
+        }
     }
 }
 
@@ -87,7 +106,7 @@ private class MazeTextureCache {
     suspend fun prewarm(assets: Collection<String>) {
         assets.distinct().forEach { asset ->
             get(asset)
-            yield()
+            delay(16L)
         }
     }
 
@@ -121,6 +140,7 @@ private class MazeLayerScene private constructor(
     private var deferredWallsReady: Boolean,
     private val textureCache: MazeTextureCache,
 ) {
+    private val theme = MazeLayerTheme.forLayer(layer)
     private var worldYaw: Quat? = null
     private var demoGate: Entity? = null
 
@@ -203,7 +223,7 @@ private class MazeLayerScene private constructor(
     fun syncPassageWalls() {
         val closed = geometry.closedPassageKeys
         closed.filterNot(dynamicWalls::containsKey).forEach { passageKey ->
-            val wallTexture = textureCache.get(MazeWallTheme.forLayout(geometry.layout).textureAsset)
+            val wallTexture = textureCache.get(theme.wallAsset)
             val passage = geometry.passageByKey(passageKey)
             val center = geometry.passageCenter(passage)
             val size = if (geometry.passageAlongX(passage)) {
@@ -271,30 +291,8 @@ private class MazeLayerScene private constructor(
     /** Build deferred surfaces and wall runs synchronously for restore/startup fallbacks. */
     fun populateDeferredWallsBlocking() {
         if (!deferredWalls || deferredWallsReady) return
-        val theme = MazeWallTheme.forLayout(geometry.layout)
-        val wallTexture = textureCache.get(theme.textureAsset)
-        val floorTexture = textureCache.get(theme.floorTextureAsset)
-            val floor = if (layer == MazeLayer.NOW) Color4(0.12f, 0.16f, 0.22f, 1f)
-            else Color4(0.12f, 0.12f, 0.28f, 1f)
-            val ceiling = if (layer == MazeLayer.NOW) Color4(0.10f, 0.15f, 0.18f, 1f)
-            else Color4(0.10f, 0.10f, 0.22f, 1f)
-            geometry.floorRuns.forEachIndexed { index, run ->
-                addTiledFloor(contentRoot, "floor_$index", run.width, run.center, floorTexture)
-                addBox(contentRoot, "ceiling_$index", Vector3(run.width, 0.08f, 2f),
-                    Vector3(run.center.x, heightProfile.ceilingHeight, run.center.z), ceiling)
-            }
-            addEntranceForecourt(contentRoot, geometry, floor, floorTexture)
-            geometry.wallRuns.forEachIndexed { index, run ->
-                addTiledWall(
-                    contentRoot,
-                    "wall_$index",
-                    if (run.alongX) Vector3(run.length, heightProfile.wallHeight, 0.12f)
-                    else Vector3(0.12f, heightProfile.wallHeight, run.length),
-                    Vector3(run.center.x, heightProfile.wallCenterY, run.center.z),
-                    wallTexture,
-                )
-            }
-            deferredWallsReady = true
+        addLayerSurfaces(contentRoot, geometry, heightProfile, theme, textureCache)
+        deferredWallsReady = true
     }
 
     fun startScan(origin: MazePoint): MazeScanTransition {
@@ -319,70 +317,20 @@ private class MazeLayerScene private constructor(
     /** Build the actual surface tiles in the same near-to-far order as the ripple. */
     suspend fun populateDeferredWallsBatched(scan: MazeScanTransition) {
         if (!deferredWalls || deferredWallsReady) return
-        data class Tile(
-            val name: String, val size: Vector3, val position: Vector3,
-            val color: Color4, val texture: TextureResource?,
-        )
         val buildStarted = SystemClock.elapsedRealtime()
-        val theme = MazeWallTheme.forLayout(geometry.layout)
-        val wallTexture = textureCache.get(theme.textureAsset)
-        val floorTexture = textureCache.get(theme.floorTextureAsset)
-        val floor = if (layer == MazeLayer.NOW) Color4(0.12f, 0.16f, 0.22f, 1f)
-            else Color4(0.12f, 0.12f, 0.28f, 1f)
-        val ceiling = if (layer == MazeLayer.NOW) Color4(0.10f, 0.15f, 0.18f, 1f)
-            else Color4(0.10f, 0.10f, 0.22f, 1f)
-        val tiles = mutableMapOf<Int, MutableList<Tile>>()
-        fun tile(name: String, size: Vector3, position: Vector3, color: Color4, texture: TextureResource?) {
-            val band = scan.bandForBounds(MazePoint(position.x, position.z), size.x, size.z)
-            tiles.getOrPut(band) { mutableListOf() }.add(Tile(name, size, position, color, texture))
-        }
-        geometry.floorRuns.forEachIndexed { index, run ->
-            forFloorTile("floor_$index", run.width, run.center) { name, size, position ->
-                tile(name, size, position, Color4.WHITE, floorTexture)
-                tile("ceiling_$name", size, Vector3(position.x, heightProfile.ceilingHeight, position.z), ceiling, null)
-            }
-        }
-        val approach = geometry.entrance.approachBounds
-        val columns = ceil((approach.maxX - approach.minX) / 2f).toInt()
-        val rows = ceil((approach.maxZ - approach.minZ) / 2f).toInt()
-        val width = (approach.maxX - approach.minX) / columns
-        val depth = (approach.maxZ - approach.minZ) / rows
-        for (row in 0 until rows) {
-            for (column in 0 until columns) {
-                tile(
-                    "forecourt_${row}_$column",
-                    Vector3(width, 0.08f, depth),
-                    Vector3(approach.minX + (column + 0.5f) * width, -0.06f, approach.minZ + (row + 0.5f) * depth),
-                    floor,
-                    floorTexture,
-                )
-            }
-        }
-        geometry.wallRuns.forEachIndexed { index, run ->
-            val size = if (run.alongX) Vector3(run.length, heightProfile.wallHeight, 0.12f)
-                else Vector3(0.12f, heightProfile.wallHeight, run.length)
-            forWallTile("wall_$index", size, Vector3(run.center.x, heightProfile.wallCenterY, run.center.z)) { name, dimensions, position ->
-                tile(name, dimensions, position, Color4.WHITE, wallTexture)
-            }
+        val tiles = mutableMapOf<Int, MutableList<MazeSurfaceTile>>()
+        forLayerSurface(geometry, heightProfile, theme, textureCache) { tile ->
+            val band = scan.bandForBounds(MazePoint(tile.position.x, tile.position.z), tile.size.x, tile.size.z)
+            tiles.getOrPut(band) { mutableListOf() }.add(tile)
         }
         val lastBand = maxOf(scan.lastSolidBand, tiles.keys.maxOrNull() ?: 0)
-        val meshes = mutableMapOf<Triple<Float, Float, Float>, MeshResource>()
-        val materials = mutableMapOf<Pair<Color4, TextureResource?>, UnlitMaterial>()
-        try {
+        MazeSurfaceResources().use { resources ->
             for (band in 0..lastBand) {
                 val batch = tiles[band]
                 if (!batch.isNullOrEmpty()) {
                     val parent = scan.solidParent(band)
                     batch.forEachIndexed { index, tile ->
-                        val key = Triple(tile.size.x, tile.size.y, tile.size.z)
-                        val mesh = meshes.getOrPut(key) { MeshResource.createBox(tile.size) }
-                        val material = materials.getOrPut(tile.color to tile.texture) {
-                            UnlitMaterial.create().apply {
-                                setBaseColor(tile.color)
-                                tile.texture?.let(::setBaseColorTexture)
-                            }
-                        }
-                        attachBox(parent, tile.name, tile.position, mesh, material)
+                        resources.attach(parent, tile)
                         if ((index + 1) % 4 == 0) delay(1L)
                     }
                     Log.i(DEMO_GATE_TAG, "layer_visual_batch layer=$layer ripple_band=$band tiles=${batch.size} " +
@@ -392,9 +340,6 @@ private class MazeLayerScene private constructor(
                 delay(1L)
             }
             deferredWallsReady = true
-        } finally {
-            materials.values.forEach { it.close() }
-            meshes.values.forEach { it.close() }
         }
     }
 
@@ -417,6 +362,7 @@ private class MazeLayerScene private constructor(
             textureCache: MazeTextureCache,
         ): MazeLayerScene {
             val root = Entity().apply { setName("maze_root") }
+            val theme = MazeLayerTheme.forLayer(layer)
             // Keep a readable ground plane under the generated cells and the
             // forecourt. The per-cell floor tiles remain on top of it; this
             // fallback prevents unoccupied gaps from reading as a black void
@@ -426,58 +372,34 @@ private class MazeLayerScene private constructor(
                 "environment_ground",
                 Vector3(40f, 0.04f, 40f),
                 Vector3(0f, -0.12f, 0f),
-                if (layer == MazeLayer.NOW) Color4(0.08f, 0.18f, 0.19f, 1f)
-                else Color4(0.08f, 0.10f, 0.24f, 1f),
+                theme.ground,
             )
-            val floor = if (layer == MazeLayer.NOW) Color4(0.12f, 0.16f, 0.22f, 1f)
-            else Color4(0.12f, 0.12f, 0.28f, 1f)
-            val ceiling = if (layer == MazeLayer.NOW) Color4(0.10f, 0.15f, 0.18f, 1f)
-            else Color4(0.10f, 0.10f, 0.22f, 1f)
             val gold = Color4(0.95f, 0.67f, 0.13f, 1f)
             val green = Color4(0.18f, 0.85f, 0.68f, 1f)
             val cyan = Color4(0.18f, 0.7f, 0.75f, 1f)
 
-            val theme = MazeWallTheme.forLayout(geometry.layout)
-            val wallTexture = theme.textureAsset.takeUnless { deferWalls }?.let { textureCache.get(it) }
-            val floorTexture = theme.floorTextureAsset.takeUnless { deferWalls }?.let { textureCache.get(it) }
-                if (!deferWalls) {
-                    val loadedFloorTexture = requireNotNull(floorTexture)
-                    geometry.floorRuns.forEachIndexed { index, run ->
-                        addTiledFloor(root, "floor_$index", run.width, run.center, loadedFloorTexture)
-                        addBox(root, "ceiling_$index", Vector3(run.width, 0.08f, 2f),
-                            Vector3(run.center.x, heightProfile.ceilingHeight, run.center.z), ceiling)
-                    }
-                    addEntranceForecourt(root, geometry, floor, loadedFloorTexture)
-                }
+            val wallTexture = textureCache.get(theme.wallAsset)
+            if (!deferWalls) {
+                addLayerSurfaces(root, geometry, heightProfile, theme, textureCache)
+            }
             val doorway = geometry.entrance.doorway
             val spawn = geometry.entrance.spawn
-            val sign = if (layer == MazeLayer.NOW) Color4(0.25f, 0.9f, 0.7f, 1f)
-            else Color4(0.45f, 0.42f, 1f, 1f)
+            val sign = theme.guide
             // The only opening has a readable frame, independent of wall texture.
-            addBox(root, "entrance_left_post", Vector3(0.13f, heightProfile.wallHeight, 0.13f),
-                Vector3(doorway.x - 1f, heightProfile.wallCenterY, doorway.z), sign)
-            addBox(root, "entrance_right_post", Vector3(0.13f, heightProfile.wallHeight, 0.13f),
-                Vector3(doorway.x + 1f, heightProfile.wallCenterY, doorway.z), sign)
+            addBox(root, "entrance_left_post", Vector3(0.10f, heightProfile.wallHeight, 0.13f),
+                Vector3(doorway.x - ENTRANCE_HALF_WIDTH, heightProfile.wallCenterY, doorway.z), sign)
+            addBox(root, "entrance_right_post", Vector3(0.10f, heightProfile.wallHeight, 0.13f),
+                Vector3(doorway.x + ENTRANCE_HALF_WIDTH, heightProfile.wallCenterY, doorway.z), sign)
             addBox(root, "entrance_lintel", Vector3(2.1f, 0.13f, 0.13f),
                 Vector3(doorway.x, heightProfile.wallHeight - 0.03f, doorway.z), sign)
             val lateralLength = kotlin.math.abs(doorway.x - spawn.x)
             if (lateralLength > 0.05f) addBox(root, "entrance_guide_lateral",
-                Vector3(lateralLength, 0.018f, 0.1f),
+                Vector3(lateralLength, 0.018f, 0.055f),
                 Vector3((doorway.x + spawn.x) / 2f, 0.008f, spawn.z), sign)
             val forwardLength = kotlin.math.abs(doorway.z - spawn.z)
             if (forwardLength > 0.05f) addBox(root, "entrance_guide_forward",
-                Vector3(0.1f, 0.018f, forwardLength),
+                Vector3(0.055f, 0.018f, forwardLength),
                 Vector3(doorway.x, 0.008f, (doorway.z + spawn.z) / 2f), sign)
-
-                if (!deferWalls) {
-                    val loadedWallTexture = requireNotNull(wallTexture)
-                    geometry.wallRuns.forEachIndexed { index, run ->
-                        val size = if (run.alongX) Vector3(run.length, heightProfile.wallHeight, 0.12f)
-                                   else Vector3(0.12f, heightProfile.wallHeight, run.length)
-                        addTiledWall(root, "wall_$index", size,
-                            Vector3(run.center.x, heightProfile.wallCenterY, run.center.z), loadedWallTexture)
-                    }
-                }
 
                 fun gate(edge: MazeEdge, name: String, color: Color4, textured: Boolean = false): Entity {
                     val passage = geometry.gatePassage(edge)
@@ -534,7 +456,7 @@ class MazeScene private constructor(
     private val layers: MutableMap<MazeLayer, MazeLayerScene>,
     private val layerFactories: Map<MazeLayer, () -> MazeLayerScene>,
     private val textureCache: MazeTextureCache,
-    private val themes: Map<MazeLayer, MazeWallTheme>,
+    private var sky: Entity,
     private var active: MazeLayer,
 ) {
     private var gates = floatArrayOf(0f, 1f, 0f, 0f)
@@ -551,9 +473,9 @@ class MazeScene private constructor(
      */
     suspend fun prewarmInactiveTextures() {
         val target = active.toggled()
-        val theme = themes.getValue(target)
+        val theme = MazeLayerTheme.forLayer(target)
         val started = SystemClock.elapsedRealtime()
-        textureCache.prewarm(listOf(SKY_TEXTURE_ASSET, theme.textureAsset, theme.floorTextureAsset))
+        textureCache.prewarm(listOfNotNull(theme.skyAsset, theme.wallAsset, theme.floorAsset, theme.wallAccentAsset))
         Log.i(DEMO_GATE_TAG, "texture_prewarm layer=$target elapsed_ms=${SystemClock.elapsedRealtime() - started}")
     }
 
@@ -583,6 +505,7 @@ class MazeScene private constructor(
             layers[layer] = created
             root.addChild(created.root)
         }
+        if (active != layer) showLayerSky(layer)
         active = layer
         layers.forEach { (candidate, scene) ->
             scene.root.enabled = candidate == layer
@@ -608,6 +531,7 @@ class MazeScene private constructor(
     ) {
         if (active == layer) return
         val buildStarted = SystemClock.elapsedRealtime()
+        showLayerSky(layer)
         layers.remove(active)?.root?.destroy(true)
         val created = requireNotNull(layerFactories[layer]?.invoke()) {
             "Maze layer $layer was not prepared"
@@ -678,6 +602,12 @@ class MazeScene private constructor(
 
     private fun activeScene(): MazeLayerScene = requireNotNull(layers[active])
 
+    private fun showLayerSky(layer: MazeLayer) {
+        val nextSky = addSkySphere(root, textureCache, MazeLayerTheme.forLayer(layer))
+        sky.destroy(true)
+        sky = nextSky
+    }
+
     companion object {
         fun create(
             geometry: MazeWorldGeometry,
@@ -692,7 +622,7 @@ class MazeScene private constructor(
         ): MazeScene {
             val root = Entity().apply { setName("maze_root") }
             val textureCache = MazeTextureCache()
-            addSkySphere(root, textureCache)
+            val sky = addSkySphere(root, textureCache, MazeLayerTheme.forLayer(initialLayer))
             val initialGeometry = if (initialLayer == MazeLayer.NOW) nowGeometry else futureGeometry
             val initialScene = MazeLayerScene.create(initialGeometry, initialLayer, heightProfile, textureCache = textureCache)
             root.addChild(initialScene.root)
@@ -708,10 +638,7 @@ class MazeScene private constructor(
                     },
                 ),
                 textureCache = textureCache,
-                themes = mapOf(
-                    MazeLayer.NOW to MazeWallTheme.forLayout(nowGeometry.layout),
-                    MazeLayer.FUTURE to MazeWallTheme.forLayout(futureGeometry.layout),
-                ),
+                sky = sky,
                 active = initialLayer,
             )
         }
@@ -719,26 +646,22 @@ class MazeScene private constructor(
 }
 
 /** A virtual sky that keeps the Full Stage readable while the safety system is idle. */
-private fun addSkySphere(root: Entity, textureCache: MazeTextureCache) {
+private fun addSkySphere(root: Entity, textureCache: MazeTextureCache, theme: MazeLayerTheme): Entity {
+    val skyTexture = textureCache.get(theme.skyAsset)
     val mesh = MeshResource.createSphere(30f)
-    val skyTexture = textureCache.get(SKY_TEXTURE_ASSET)
     val material = UnlitMaterial.create(BlendingMode.OPAQUE).apply {
-        // The generated panorama carries the celadon cloud gradient. Keep the
-        // material white so the texture is not multiplied into the old blue
-        // placeholder color; NOW/FUTURE identity remains in the maze materials.
         setBaseColor(Color4.WHITE)
         setBaseColorTexture(skyTexture)
         // Render both faces so the dome remains visible from inside across
         // emulator and headset renderer variants.
         setCullingMode(MaterialCullingMode.NONE)
     }
-    ModelEntity(mesh, material).apply {
-        setName("maze_sky")
-        components[TransformComponent::class.java]?.position = Vector3(0f, 1.3f, 0f)
-        root.addChild(this)
+    return try {
+        attachBox(root, "maze_sky_${theme.name.lowercase()}", Vector3(0f, 1.3f, 0f), mesh, material)
+    } finally {
+        material.close()
+        mesh.close()
     }
-    mesh.close()
-    material.close()
 }
 
 /** A small, stationary map assembled from the saved layout and ordered player route. */
@@ -863,12 +786,6 @@ class MazeHubScene private constructor(val root: Entity, private val fragments: 
     }
 }
 
-private fun addTiledWall(root: Entity, name: String, size: Vector3, position: Vector3, texture: TextureResource) {
-    forWallTile(name, size, position) { tileName, tileSize, tilePosition ->
-        addBox(root, tileName, tileSize, tilePosition, Color4.WHITE, texture)
-    }
-}
-
 private inline fun forWallTile(
     name: String, size: Vector3, position: Vector3,
     emit: (String, Vector3, Vector3) -> Unit,
@@ -890,22 +807,110 @@ private inline fun forWallTile(
     }
 }
 
-private fun addEntranceForecourt(
-    root: Entity,
-    geometry: MazeWorldGeometry,
-    floor: Color4,
-    floorTexture: TextureResource,
+private val SIDE_WALL_ROTATION = Quat(Vector3(0f, 1f, 0f), (Math.PI / 2).toFloat())
+
+private data class MazeSurfaceTile(
+    val name: String,
+    val size: Vector3,
+    val position: Vector3,
+    val color: Color4,
+    val texture: TextureResource?,
+    val alongZ: Boolean = false,
 ) {
-    val approach = geometry.entrance.approachBounds
-    addBox(root, "entrance_forecourt_floor",
-        Vector3(approach.maxX - approach.minX, 0.08f, approach.maxZ - approach.minZ),
-        Vector3((approach.minX + approach.maxX) / 2f, -0.06f,
-            (approach.minZ + approach.maxZ) / 2f), floor, floorTexture)
+    // Build the long face as an XY face, then turn side walls in world space.
+    // The SDK's box maps UVs differently on its short faces.
+    val meshSize get() = if (alongZ) Vector3(size.z, size.y, size.x) else size
+    val rotation get() = if (alongZ) SIDE_WALL_ROTATION else null
 }
 
-private fun addTiledFloor(root: Entity, name: String, width: Float, center: MazePoint, texture: TextureResource) {
-    forFloorTile(name, width, center) { tileName, tileSize, tilePosition ->
-        addBox(root, tileName, tileSize, tilePosition, Color4.WHITE, texture)
+private class MazeSurfaceResources : AutoCloseable {
+    private val meshes = mutableMapOf<Triple<Float, Float, Float>, MeshResource>()
+    private val materials = mutableMapOf<Pair<Color4, TextureResource?>, UnlitMaterial>()
+
+    fun attach(parent: Entity, tile: MazeSurfaceTile) {
+        val size = tile.meshSize
+        val mesh = meshes.getOrPut(Triple(size.x, size.y, size.z)) { MeshResource.createBox(size) }
+        val material = materials.getOrPut(tile.color to tile.texture) {
+            UnlitMaterial.create().apply {
+                setBaseColor(tile.color)
+                tile.texture?.let(::setBaseColorTexture)
+            }
+        }
+        attachBox(parent, tile.name, tile.position, mesh, material, tile.rotation)
+    }
+
+    override fun close() {
+        materials.values.forEach { it.close() }
+        meshes.values.forEach { it.close() }
+    }
+}
+
+private fun addLayerSurfaces(
+    root: Entity,
+    geometry: MazeWorldGeometry,
+    heightProfile: MazeHeightProfile,
+    theme: MazeLayerTheme,
+    textureCache: MazeTextureCache,
+) {
+    MazeSurfaceResources().use { resources ->
+        forLayerSurface(geometry, heightProfile, theme, textureCache) { tile -> resources.attach(root, tile) }
+    }
+}
+
+/** The same tiles feed initial build, synchronous restore and the radial reveal. */
+private inline fun forLayerSurface(
+    geometry: MazeWorldGeometry,
+    heightProfile: MazeHeightProfile,
+    theme: MazeLayerTheme,
+    textureCache: MazeTextureCache,
+    emit: (MazeSurfaceTile) -> Unit,
+) {
+    val floor = textureCache.get(theme.floorAsset)
+    val wall = textureCache.get(theme.wallAsset)
+    val ivy = theme.wallAccentAsset?.let(textureCache::get) ?: wall
+    geometry.floorRuns.forEachIndexed { index, run ->
+        forFloorTile("floor_$index", run.width, run.center) { name, size, position ->
+            emit(MazeSurfaceTile(name, size, position, Color4.WHITE, floor))
+            val ceilingPosition = Vector3(position.x, heightProfile.ceilingHeight, position.z)
+            emit(MazeSurfaceTile("ceiling_$name", size, ceilingPosition, theme.ceiling, null))
+        }
+    }
+
+    val approach = geometry.entrance.approachBounds
+    val doorway = geometry.entrance.doorway
+    val width = approach.maxX - approach.minX
+    // The entrance bounds overlap S for collision. End the paving at the threshold
+    // so the two visually adjacent surfaces do not overlap.
+    val depth = approach.maxZ - doorway.z
+    val rows = ceil(depth / 2f).toInt()
+    val tileDepth = depth / rows
+    for (row in 0 until rows) {
+        val center = MazePoint((approach.minX + approach.maxX) / 2f, doorway.z + (row + 0.5f) * tileDepth)
+        forFloorTile("forecourt_floor_$row", width, center) { name, size, position ->
+            emit(MazeSurfaceTile(name, Vector3(size.x, size.y, tileDepth), position, Color4.WHITE, floor))
+        }
+    }
+
+    geometry.wallRuns.forEachIndexed { index, run ->
+        val size = if (run.alongX) Vector3(run.length, heightProfile.wallHeight, 0.12f)
+            else Vector3(0.12f, heightProfile.wallHeight, run.length)
+        val besideEntrance = !run.alongX &&
+            abs(abs(run.center.x - doorway.x) - ENTRANCE_HALF_WIDTH) < 0.01f
+        forWallTile("wall_$index", size, Vector3(run.center.x, heightProfile.wallCenterY, run.center.z)) { name, tileSize, position ->
+            val texture = if (besideEntrance && position.z in (doorway.z - 1.6f)..doorway.z) ivy else wall
+            emit(MazeSurfaceTile(name, tileSize, position, Color4.WHITE, texture, alongZ = !run.alongX))
+        }
+    }
+
+    val parapetHeight = 0.95f
+    val parapetThickness = 0.22f
+    geometry.forecourtWalls(parapetThickness).forEachIndexed { index, run ->
+        val size = if (run.alongX) Vector3(run.length, parapetHeight, parapetThickness)
+            else Vector3(parapetThickness, parapetHeight, run.length)
+        val texture = if (run.center.z < doorway.z) ivy else wall
+        forWallTile("forecourt_wall_$index", size, Vector3(run.center.x, parapetHeight / 2f, run.center.z)) { name, tileSize, position ->
+            emit(MazeSurfaceTile(name, tileSize, position, Color4.WHITE, texture, alongZ = !run.alongX))
+        }
     }
 }
 
@@ -925,7 +930,10 @@ private inline fun forFloorTile(
     }
 }
 
-private fun addBox(root: Entity, name: String, size: Vector3, position: Vector3, color: Color4, texture: TextureResource? = null): Entity {
+private fun addBox(
+    root: Entity, name: String, size: Vector3, position: Vector3, color: Color4,
+    texture: TextureResource? = null,
+): Entity {
     val mesh = MeshResource.createBox(size)
     val material = UnlitMaterial.create().apply {
         setBaseColor(color)
@@ -941,8 +949,12 @@ private fun addBox(root: Entity, name: String, size: Vector3, position: Vector3,
 
 private fun attachBox(
     root: Entity, name: String, position: Vector3, mesh: MeshResource, material: UnlitMaterial,
+    rotation: Quat? = null,
 ): Entity = ModelEntity(mesh, material).apply {
     setName(name)
-    components[TransformComponent::class.java]?.position = position
+    components[TransformComponent::class.java]?.apply {
+        this.position = position
+        rotation?.let(::setQuaternion)
+    }
     root.addChild(this)
 }

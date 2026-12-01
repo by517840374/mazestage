@@ -17,3 +17,12 @@
 原图并非严格无缝。`make_seamless.ps1` 将相对边缘的 48 px（古青）或 24 px（高科技）带对称混合，再生成 `_tile.png`。两张 `_tile.png` 的左右、上下边界逐像素比较均为 0 处不一致。`_repeat_preview.png` 是 2×2 铺贴检查图。应用实际打包的是 `app/src/main/assets/textures/` 中的两张 `_tile.png`。
 
 这些墙面与地板图都是底色图，没有法线、粗糙度或独立发光图。当前原型使用 `UnlitMaterial`，视觉上不受场景灯光影响。机关导向线、开门反馈和出口标记仍应作为独立材质或实体实现。
+
+## 两层运行纹理
+
+| 时间层 | 墙面 | 地面 | 天空 |
+| --- | --- | --- | --- |
+| NOW | `ancient_celadon_wall_tile.png`，入口改用局部藤蔓版 `now_ivy_wall.png` | `now_stone_floor.png` | `now_celadon_sky.png` |
+| FUTURE | `future_mist_wall.png` | `future_moonstone_floor.png` | `future_violet_sky.png` |
+
+在工程根运行 `python art/materials/build_layer_textures.py` 可从旧贴图重建调色版和藤蔓墙，依赖 Pillow 与 NumPy。所有运行纹理都在 `app/src/main/assets/textures/`。藤蔓烘焙在入口的少量墙片上，双层天空中的云雾感来自天空贴图。

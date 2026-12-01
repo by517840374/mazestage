@@ -641,10 +641,10 @@ private fun MazeRuntime(
             Column(Modifier.align(Alignment.BottomStart).padding(24.dp),
                 horizontalAlignment = Alignment.Start,
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("第 ${active.level.levelIndex} 关 · ${MazeWallTheme.forLayout(active.layout).label} · 入口在${if (active.layout.entrance.side == EntranceSide.LEFT) "左" else "右"}前方")
+                Text("第 ${active.level.levelIndex} 关 · ${MazeLayerTheme.NOW.label} · 入口在${if (active.layout.entrance.side == EntranceSide.LEFT) "左" else "右"}前方")
                 Text("地图 ${active.layout.cells.size} 格 · 有效路线判断 ${active.layout.decisionBudget} 次 · 最短解 ${active.layout.minimumSolutionSteps} 步")
                 Text("静态路口 ${active.layout.visibleJunctions} · 远程重组 ${active.layout.reconfigurationEvents} 次")
-                Text("沿绿色门楣与地面引导线进入迷宫")
+                Text("沿前庭地面引导线，从石门进入迷宫")
                 Button(onClick = onEnter) { Text("从入口进入") }
                 if (active.level.visitedCells.isNotEmpty() || active.level.checkpoint.state != MazeState.T0) {
                     Button(onClick = onResume) { Text("继续上次安全位置") }
@@ -660,7 +660,7 @@ private fun MazeRuntime(
                     Button(onClick = onLeave) { Text("保存并返回档案") }
                     Button(onClick = { showingHelp = true }) { Text("操作说明") }
                 }
-                Text("第 ${active.level.levelIndex} 关 · ${MazeWallTheme.forLayout(active.layout).label} · ${runtimeState.name} · ${mazeLayerLabel(runtimeLayer)}")
+                Text("第 ${active.level.levelIndex} 关 · ${MazeLayerTheme.forLayer(runtimeLayer).label} · ${runtimeState.name} · ${mazeLayerLabel(runtimeLayer)}")
                 if (active.level.generatorVersion >= 4) {
                     val links = remember(active.layout) { MazeCrossLayerPlan.links(active.layout) }
                     Text("跨层线索 ${runtimeHintCount}/${links.size} · 已激活链接 ${runtimeLinkCount}/${links.size} · 已改变通路 ${runtimeEffectCount}/${links.count { it.effectPassageKey != null }}")
