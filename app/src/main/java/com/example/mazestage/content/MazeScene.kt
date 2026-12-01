@@ -26,6 +26,8 @@ import kotlin.math.sin
 
 private const val DEMO_GATE_ASSET = "asset://models/now_vine_gate_h_weathered.glb"
 private const val DEMO_GATE_TAG = "MazeStage"
+private const val FORECOURT_WALL_HEIGHT = 2.4f
+private const val FORECOURT_WALL_THICKNESS = 0.22f
 
 internal enum class MazeLayerTheme(
     val label: String,
@@ -902,13 +904,12 @@ private inline fun forLayerSurface(
         }
     }
 
-    val parapetHeight = 0.95f
-    val parapetThickness = 0.22f
-    geometry.forecourtWalls(parapetThickness).forEachIndexed { index, run ->
-        val size = if (run.alongX) Vector3(run.length, parapetHeight, parapetThickness)
-            else Vector3(parapetThickness, parapetHeight, run.length)
+    geometry.forecourtWalls(FORECOURT_WALL_THICKNESS).forEachIndexed { index, run ->
+        val size = if (run.alongX) Vector3(run.length, FORECOURT_WALL_HEIGHT, FORECOURT_WALL_THICKNESS)
+            else Vector3(FORECOURT_WALL_THICKNESS, FORECOURT_WALL_HEIGHT, run.length)
         val texture = if (run.center.z < doorway.z) ivy else wall
-        forWallTile("forecourt_wall_$index", size, Vector3(run.center.x, parapetHeight / 2f, run.center.z)) { name, tileSize, position ->
+        val position = Vector3(run.center.x, FORECOURT_WALL_HEIGHT / 2f, run.center.z)
+        forWallTile("forecourt_wall_$index", size, position) { name, tileSize, position ->
             emit(MazeSurfaceTile(name, tileSize, position, Color4.WHITE, texture, alongZ = !run.alongX))
         }
     }

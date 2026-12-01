@@ -30,3 +30,13 @@
 - 条件、源图、重建方法见 [材质说明](../art/materials/README.md)。运行资源在 `app/src/main/assets/textures/`。Debug APK 在 `app/build/outputs/apk/debug/app-debug.apk`。
 - `tools/maze-input.ps1 SwitchLayer` 和 `tools/maze-input.ps1 Reset` 分别触发 F6、F7。用 `input_command`、`layer_visual_ready`、`layer_ripple_revealed` 和 `texture_prewarm` 查命令回执、单层驻留、波前与纹理准备。
 - 旧版同类命令耗时见 [水波式显形复测](layer-ripple-transition-20261201.md)。
+
+## 2026-12-02 围墙加高复测
+
+首轮 0.95 米低墙只能标明边界。左右围墙、后墙和门柱旁的连接段统一升至 2.4 米。沿用原墙厚、移动边界和门洞通行宽度。两层首建与水波重建读取同一墙高。
+
+![同一关卡的围墙对比与左右后方实拍](forecourt-height-20261202.jpg)
+
+- PICO Emulator 6.2.1，`用户 13` 的左入口首关。相机固定在出生点，正面门洞和导向线可辨。平视左右各 90° 及回头 180° 时，墙体遮住外侧地面，墙顶保留天空视线。
+- F6 切至 FUTURE 后实拍确认高墙重建，F7 回到 NOW / T0。两次键盘命令分别用时 3246 ms 和 2571 ms，均返回 `applied=true`。
+- Debug APK 构建成功。前庭边界、水波与键盘命令的 5 项定向单测通过。遮挡效果待真机确认。
