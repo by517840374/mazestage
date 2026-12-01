@@ -36,6 +36,8 @@ pico-cli app launch com.example.mazestage --device $DeviceId
 
 ## 当前验证
 
+2026-12-01 最新运行时修复的提交、四次切层计时、通关复测与后续事项见 [运行时修复交接](docs/handoff-20261201-runtime.md)。以下为各阶段的验证记录。
+
 - 2026-11-24：配置 Windows 用户级 JDK 21（Temurin 21.0.13），`testDebugUnitTest assembleDebug` 构建成功；APK 已安装并启动到 `emulator-5554`。通过 PICO CLI Accessibility 进入新用户首关、切换 NOW/FUTURE、保存返回档案并重新进入，空间 FOV 截图已确认入口石门、洁净科技墙和未来青绿色墙体可见；证据见 `evidence/session-entry-spatial.png`、`evidence/session-future-spatial.png` 和 `evidence/session-future-controller-mode.png`。未进入关卡时的全黑截图是模拟器没有唤醒空间层，不代表应用渲染黑屏。模拟器手柄模式已激活，但 SDK 日志报告 `ControllerTrackingProvider: controller tracking provider start failed`，因此左摇杆端到端移动仍待修复/真机验证。
 - 音效方案已保存到 `docs/audio-design-plan.md`：NOW/FUTURE 双环境、机关与远程重组提示、虚拟脚步、通关奖励、事件驱动架构，以及 AI 生成与授权音效库的混合制作策略。当前仅保存设计，尚未接入播放层。
 - 2026-11-24（晚间对照）：在 `YujianFlight_61`（PICO Emulator 6.1.0）上重复安装、启动、创建新用户、进入入口并切换 NOW/FUTURE；空间 FOV 有效，证据见 `evidence/simulator-yujian-future-20261124-r1.png`。该 AVD 同样报告 `SPR-ControllerServiceAPI: initialize failed`，没有产生 `player_moved`/机关/出口事件；因此问题属于当前两套 AVD 的虚拟控制器服务能力，不是 6.2 单一镜像或迷宫碰撞逻辑。测试后已恢复 `MazeStage_62`。

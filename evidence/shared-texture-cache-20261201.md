@@ -1,5 +1,7 @@
 # 共享纹理缓存与异步预热验证（2026-12-01）
 
+本文件记录缓存初版。后续切回 NOW 时复现了纹理已关闭的问题，修复后通过四次连续切层。根因、提交和最终计时见 [运行时修复交接](../docs/handoff-20261201-runtime.md)。
+
 ## 改动
 
 - `MazeTextureCache` 由 `MazeScene` 持有，按资源路径缓存 `TextureResource`。
