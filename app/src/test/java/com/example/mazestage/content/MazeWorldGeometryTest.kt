@@ -1,0 +1,97 @@
+package com.example.mazestage.content
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MazeWorldGeometryTest {
+    @Test fun generatedEntrancesJoinTheStartWithoutOpeningOtherWalls() {
+        for (seed in 0L until 128L) {
+            val world = MazeWorldGeometry(MazeGenerator.generate(seed))
+            val entrance = world.entrance
+            assertTrue(world.isWalkable(entrance.spawn, emptySet()))
+            assertTrue(world.wallRuns.none { wall ->
+                wall.alongX && wall.center.z == entrance.doorway.z &&
+                    entrance.doorway.x in (wall.center.x - wall.length / 2f)..(wall.center.x + wall.length / 2f)
+            })
+            val aligned = world.move(entrance.spawn,
+                entrance.doorway.x - entrance.spawn.x, 0f, emptySet())
+            assertEquals(entrance.doorway.x, aligned.x, 0.03f)
+            val start = world.safePoints.getValue(MazeNode.S)
+            val inside = world.move(aligned, 0f, start.z - aligned.z, emptySet())
+            assertEquals(start.x, inside.x, 0.03f)
+            assertEquals(start.z, inside.z, 0.03f)
+            assertEquals(MazeNode.S, world.roomAt(inside))
+        }
+    }
+
+    @Test fun generatedPassagesMatchCollisionAndVisibleGateLocations() {
+        for (seed in 0L until 64L) {
+            val world = MazeWorldGeometry(MazeGenerator.generate(seed))
+            for (passage in world.passages) {
+                val gate = passage.gate
+                val open = if (gate == null) emptySet() else setOf(gate)
+                val from = passage.first.center
+                val to = passage.second.center
+                val crossed = world.move(from, to.x - from.x, to.z - from.z, open)
+                assertEquals("seed=$seed passage=$passage", to.x, crossed.x, 0.03f)
+                assertEquals("seed=$seed passage=$passage", to.z, crossed.z, 0.03f)
+                if (gate != null) {
+                    val blocked = world.move(from, to.x - from.x, to.z - from.z, emptySet())
+                    assertFalse("seed=$seed gate=$gate", world.roomAt(blocked) == passage.second.node)
+                }
+            }
+        }
+    }
+    @Test fun hiddenReconfigurationClosuresBlockOnlyTheirRemoteConnector() {
+        for (seed in 0L until 32L) {
+            val world = MazeWorldGeometry(MazeGenerator.generate(seed))
+            val change = world.layout.reconfigurations.firstOrNull() ?: continue
+            val passage = world.passageByKey(change.closureKey)
+            world.setDynamicClosures(setOf(change.closureKey))
+            val from = passage.first.center
+            val to = passage.second.center
+            val blocked = world.move(from, to.x - from.x, to.z - from.z, emptySet())
+            assertFalse(
+                "seed=$seed closure=${change.closureKey}",
+                kotlin.math.abs(blocked.x - to.x) < 0.03f && kotlin.math.abs(blocked.z - to.z) < 0.03f,
+            )
+            world.setDynamicClosures(emptySet())
+            val reopened = world.move(from, to.x - from.x, to.z - from.z, emptySet())
+            assertEquals(to.x, reopened.x, 0.03f)
+            assertEquals(to.z, reopened.z, 0.03f)
+        }
+    }
+
+    @Test fun runtimeClosureCheckRejectsAChangeThatWouldStrandTheCurrentObjective() {
+        val world = MazeWorldGeometry(MazeGenerator.baseline())
+        val start = world.safePoints.getValue(MazeNode.S)
+        val objective = world.layout.triggerCells.getValue(MazeTrigger.P1)
+        val firstSPassage = world.passages.first {
+            it.first.col == 4 && it.first.row == 0 && it.second.col == 4 && it.second.row == 1
+        }
+        val key = mazePassageKey(firstSPassage)
+        assertTrue(world.canReach(start, objective, emptySet()))
+        assertFalse(world.canReach(start, objective, emptySet(), key))
+    }
+
+    @Test fun debugPathUsesTheSameCollisionGraphForEveryCoreObjective() {
+        for (seed in 0L until 64L) {
+            val world = MazeWorldGeometry(MazeGenerator.generate(seed))
+            val segments = listOf(
+                world.entrance.spawn to MazeTrigger.P1 to MazeState.T0,
+                world.triggerCenters.getValue(MazeTrigger.P1) to MazeTrigger.K to MazeState.T1,
+                world.triggerCenters.getValue(MazeTrigger.K) to MazeTrigger.P2 to MazeState.T2,
+                world.triggerCenters.getValue(MazeTrigger.P2) to MazeTrigger.P3 to MazeState.T3,
+                world.triggerCenters.getValue(MazeTrigger.P3) to MazeTrigger.EXIT to MazeState.T4,
+            )
+            segments.forEach { (pair, state) ->
+                val target = world.triggerCenters.getValue(pair.second)
+                val route = world.debugPath(pair.first, target, MazeGraph.openEdges(state))
+                assertTrue("seed=$seed trigger=${pair.second} route=$route", route.isNotEmpty())
+                assertEquals(target, route.last())
+            }
+        }
+    }
+}

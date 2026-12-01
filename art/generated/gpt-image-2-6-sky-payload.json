@@ -1,0 +1,10 @@
+{
+  "model": "gpt-image-2.6-sunburst",
+  "operation": "generate",
+  "prompt": "A clean game-ready panoramic sky texture for an immersive first-person ancient memory maze, intended to wrap around the inside of a large sky sphere. Deep celadon teal and desaturated jade atmosphere, soft layered clouds, subtle warm dawn light near the distant horizon, faint mist, calm mysterious mood, no buildings, no trees, no mountains, no characters, no text, no visible sun disk, no stars, no hard horizon line, no bright blue sky. The left and right edges must match seamlessly for equirectangular wrapping; keep the composition low-frequency and uncluttered so maze walls remain readable. Wide landscape texture, evenly lit, suitable for an unlit material.",
+  "size": "1536x1024",
+  "quality": "medium",
+  "complexity": "medium",
+  "background": "opaque",
+  "output_format": "png"
+}

@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="790" viewBox="0 0 980 790">
+<rect width="980" height="790" fill="#101a20"/>
+<text x="42" y="31" fill="#ecf2ef" font-size="20" font-family="sans-serif">MazeStage · 23-cell corridor maze</text>
+<rect x="386" y="42" width="86" height="86" fill="#254b56"/>
+<text x="396" y="61" fill="#a7beb8" font-size="14" font-family="sans-serif">S</text>
+<rect x="386" y="128" width="86" height="86" fill="#254b56"/>
+<text x="396" y="147" fill="#a7beb8" font-size="14" font-family="sans-serif">S</text>
+<rect x="300" y="128" width="86" height="86" fill="#254b56"/>
+<text x="310" y="147" fill="#a7beb8" font-size="14" font-family="sans-serif">S</text>
+<rect x="300" y="214" width="86" height="86" fill="#254b56"/>
+<text x="310" y="233" fill="#a7beb8" font-size="14" font-family="sans-serif">S</text>
+<rect x="472" y="128" width="86" height="86" fill="#254b56"/>
+<text x="482" y="147" fill="#a7beb8" font-size="14" font-family="sans-serif">S</text>
+<rect x="300" y="300" width="86" height="86" fill="#40504b"/>
+<text x="310" y="319" fill="#a7beb8" font-size="14" font-family="sans-serif">H</text>
+<rect x="386" y="300" width="86" height="86" fill="#40504b"/>
+<text x="396" y="319" fill="#a7beb8" font-size="14" font-family="sans-serif">H</text>
+<rect x="472" y="300" width="86" height="86" fill="#40504b"/>
+<text x="482" y="319" fill="#a7beb8" font-size="14" font-family="sans-serif">H</text>
+<rect x="386" y="386" width="86" height="86" fill="#40504b"/>
+<text x="396" y="405" fill="#a7beb8" font-size="14" font-family="sans-serif">H</text>
+<rect x="214" y="300" width="86" height="86" fill="#234b43"/>
+<text x="224" y="319" fill="#a7beb8" font-size="14" font-family="sans-serif">A</text>
+<rect x="214" y="386" width="86" height="86" fill="#234b43"/>
+<text x="224" y="405" fill="#a7beb8" font-size="14" font-family="sans-serif">A</text>
+<rect x="128" y="386" width="86" height="86" fill="#234b43"/>
+<text x="138" y="405" fill="#a7beb8" font-size="14" font-family="sans-serif">A</text>
+<rect x="128" y="472" width="86" height="86" fill="#234b43"/>
+<text x="138" y="491" fill="#a7beb8" font-size="14" font-family="sans-serif">A</text>
+<rect x="128" y="300" width="86" height="86" fill="#234b43"/>
+<text x="138" y="319" fill="#a7beb8" font-size="14" font-family="sans-serif">A</text>
+<rect x="558" y="300" width="86" height="86" fill="#2c495d"/>
+<text x="568" y="319" fill="#a7beb8" font-size="14" font-family="sans-serif">C</text>
+<rect x="558" y="386" width="86" height="86" fill="#2c495d"/>
+<text x="568" y="405" fill="#a7beb8" font-size="14" font-family="sans-serif">C</text>
+<rect x="644" y="386" width="86" height="86" fill="#2c495d"/>
+<text x="654" y="405" fill="#a7beb8" font-size="14" font-family="sans-serif">C</text>
+<rect x="644" y="472" width="86" height="86" fill="#2c495d"/>
+<text x="654" y="491" fill="#a7beb8" font-size="14" font-family="sans-serif">C</text>
+<rect x="644" y="300" width="86" height="86" fill="#2c495d"/>
+<text x="654" y="319" fill="#a7beb8" font-size="14" font-family="sans-serif">C</text>
+<rect x="644" y="558" width="86" height="86" fill="#245448"/>
+<text x="654" y="577" fill="#a7beb8" font-size="14" font-family="sans-serif">E</text>
+<rect x="558" y="558" width="86" height="86" fill="#245448"/>
+<text x="568" y="577" fill="#a7beb8" font-size="14" font-family="sans-serif">E</text>
+<rect x="558" y="644" width="86" height="86" fill="#245448"/>
+<text x="568" y="663" fill="#a7beb8" font-size="14" font-family="sans-serif">E</text>
+<rect x="730" y="558" width="86" height="86" fill="#245448"/>
+<text x="740" y="577" fill="#a7beb8" font-size="14" font-family="sans-serif">E</text>
+<line x1="386" y1="42" x2="472" y2="42" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="386" y1="42" x2="386" y2="128" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="472" y1="42" x2="472" y2="128" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="386" y1="214" x2="472" y2="214" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="300" y1="128" x2="386" y2="128" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="300" y1="128" x2="300" y2="214" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="300" y1="214" x2="300" y2="300" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="386" y1="214" x2="386" y2="300" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="472" y1="128" x2="558" y2="128" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="472" y1="214" x2="558" y2="214" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="558" y1="128" x2="558" y2="214" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="300" y1="386" x2="386" y2="386" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="386" y1="300" x2="472" y2="300" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="472" y1="300" x2="558" y2="300" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="472" y1="386" x2="558" y2="386" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="386" y1="472" x2="472" y2="472" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="386" y1="386" x2="386" y2="472" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="472" y1="386" x2="472" y2="472" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="214" y1="300" x2="300" y2="300" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="214" y1="472" x2="300" y2="472" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="300" y1="386" x2="300" y2="472" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="128" y1="386" x2="128" y2="472" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="128" y1="558" x2="214" y2="558" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="128" y1="472" x2="128" y2="558" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="214" y1="472" x2="214" y2="558" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="128" y1="300" x2="214" y2="300" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="128" y1="300" x2="128" y2="386" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="558" y1="300" x2="644" y2="300" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="558" y1="472" x2="644" y2="472" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="558" y1="386" x2="558" y2="472" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="730" y1="386" x2="730" y2="472" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="644" y1="472" x2="644" y2="558" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="730" y1="472" x2="730" y2="558" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="644" y1="300" x2="730" y2="300" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="730" y1="300" x2="730" y2="386" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="644" y1="644" x2="730" y2="644" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="558" y1="558" x2="644" y2="558" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="558" y1="558" x2="558" y2="644" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="558" y1="730" x2="644" y2="730" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="558" y1="644" x2="558" y2="730" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="644" y1="644" x2="644" y2="730" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="730" y1="558" x2="816" y2="558" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="730" y1="644" x2="816" y2="644" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="816" y1="558" x2="816" y2="644" stroke="#92b9aa" stroke-width="7" stroke-linecap="round"/>
+<line x1="308" y1="300" x2="378" y2="300" stroke="#e9b73c" stroke-width="11" stroke-dasharray="12 7"/>
+<text x="351.0" y="292.0" fill="#e9b73c" font-size="13" font-family="sans-serif">S_H</text>
+<line x1="300" y1="308" x2="300" y2="378" stroke="#53c8d7" stroke-width="11" stroke-dasharray="12 7"/>
+<text x="308.0" y="335.0" fill="#53c8d7" font-size="13" font-family="sans-serif">H_A</text>
+<line x1="558" y1="308" x2="558" y2="378" stroke="#53c8d7" stroke-width="11" stroke-dasharray="12 7"/>
+<text x="566.0" y="335.0" fill="#53c8d7" font-size="13" font-family="sans-serif">H_C</text>
+<line x1="652" y1="558" x2="722" y2="558" stroke="#e9b73c" stroke-width="11" stroke-dasharray="12 7"/>
+<text x="695.0" y="550.0" fill="#e9b73c" font-size="13" font-family="sans-serif">C_E</text>
+<circle cx="343.0" cy="257.0" r="23" fill="#efc04a"/>
+<text x="343.0" y="262.0" text-anchor="middle" fill="#152526" font-size="14" font-weight="bold" font-family="sans-serif">P1</text>
+<circle cx="171.0" cy="515.0" r="23" fill="#efc04a"/>
+<text x="171.0" y="520.0" text-anchor="middle" fill="#152526" font-size="14" font-weight="bold" font-family="sans-serif">K</text>
+<circle cx="429.0" cy="343.0" r="23" fill="#efc04a"/>
+<text x="429.0" y="348.0" text-anchor="middle" fill="#152526" font-size="14" font-weight="bold" font-family="sans-serif">P2</text>
+<circle cx="687.0" cy="515.0" r="23" fill="#efc04a"/>
+<text x="687.0" y="520.0" text-anchor="middle" fill="#152526" font-size="14" font-weight="bold" font-family="sans-serif">P3</text>
+<circle cx="601.0" cy="687.0" r="23" fill="#40d1ab"/>
+<text x="601.0" y="692.0" text-anchor="middle" fill="#152526" font-size="14" font-weight="bold" font-family="sans-serif">EXIT</text>
+<circle cx="430" cy="85" r="11" fill="#ffffff"/>
+<text x="448" y="90" fill="#ffffff" font-size="13" font-family="sans-serif">START</text>
+<text x="800" y="80" fill="#e9b73c" font-size="14" font-family="sans-serif">gold = G1 / G3</text>
+<text x="800" y="108" fill="#53c8d7" font-size="14" font-family="sans-serif">cyan = W2</text>
+<text x="800" y="136" fill="#d5e2dd" font-size="13" font-family="sans-serif">2 m per cell</text>
+</svg>

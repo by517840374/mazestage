@@ -1,0 +1,16 @@
+{
+  "task_id": "d4fbef56-35a7-42f7-87a9-c828db8deeac",
+  "status": "success",
+  "model": "v3.1-20260211",
+  "face_limit": 10000,
+  "smart_low_poly": true,
+  "auto_size": true,
+  "texture": true,
+  "pbr": true,
+  "texture_quality": "standard",
+  "credits_consumed": 30.0,
+  "model_file": "now_vine_gate_h_weathered.glb",
+  "preview_file": "now_vine_gate_h_weathered.preview.webp",
+  "concept_file": "now_vine_gate_h_weathered.concept.jpeg",
+  "downloaded_at": "2026-11-24T07:36:04.2082509Z"
+}

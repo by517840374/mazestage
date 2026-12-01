@@ -1,0 +1,15 @@
+{
+  "task_id": "dc78dcc6-ea3d-4851-aaba-861c49727d9e",
+  "status": "success",
+  "model": "P2-20260801",
+  "face_limit": 8000,
+  "auto_size": true,
+  "texture": true,
+  "pbr": true,
+  "texture_quality": "standard",
+  "credits_consumed": 110.0,
+  "model_file": "now_vine_gate_p2.glb",
+  "preview_file": "now_vine_gate_p2.preview.webp",
+  "concept_file": "now_vine_gate_p2.concept.jpeg",
+  "downloaded_at": "2026-11-24T07:12:32.1196396Z"
+}

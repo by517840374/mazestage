@@ -1,0 +1,8 @@
+{
+  "model": "gpt-image-2.6-sunburst",
+  "operation": "generate",
+  "output_format": "png",
+  "quality": "high",
+  "size": "1024x1024",
+  "prompt": "Seamless square PBR base-color texture for a clean high-tech maze floor, pale blue-gray modular floor panels with restrained cyan seams and tiny geometric maintenance marks, evenly lit orthographic top-down surface, no perspective, no horizon, no objects, no symbols, no text, no shadows, tileable on all four edges, game-ready environment texture"
+}

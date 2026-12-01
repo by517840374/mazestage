@@ -1,0 +1,9 @@
+{
+  "model": "gpt-image-2.6-sunburst",
+  "operation": "generate",
+  "prompt": "Create a production-ready square diffuse/albedo texture tile for a first-person VR maze wall. Ancient Chinese celadon-blue-green stone and glazed ceramic wall, muted dark teal and aged cyan, subtle mineral grain, shallow carved brick joints, sparse fine ivy vines winding across the surface. Elegant, mysterious, legible at arm's length; keep vines low contrast so separate glowing gameplay clues will remain visible. Straight-on orthographic flat surface scan, evenly lit, no directional shadows, no perspective, no depth-of-field, no vignette, no borders. Make the left and right edges and the top and bottom edges continue naturally for seamless repeating in both directions. No doors, no windows, no symbols, no writing, no characters, no floor, no objects, no emissive glow. Fill the entire image with wall material; no margin.",
+  "size": "1024x1024",
+  "quality": "high",
+  "output_format": "png",
+  "background": "opaque"
+}

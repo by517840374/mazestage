@@ -1,0 +1,9 @@
+{
+  "model": "gpt-image-2.6-sunburst",
+  "operation": "generate",
+  "prompt": "Create a production-ready square diffuse/albedo texture tile for a first-person VR maze wall. Clean restrained high-tech wall panels in cool pale gray and desaturated blue-gray, finely machined ceramic-metal surface, regular modular panel seams, very subtle brushed microtexture, precise flush joins. Minimal and calm, with broad quiet areas reserved for separate glowing gameplay clue lines. Straight-on orthographic flat surface scan, evenly lit, no directional shadows, no perspective, no depth-of-field, no vignette, no borders. Make the left and right edges and the top and bottom edges continue naturally for seamless repeating in both directions. No doors, no windows, no symbols, no writing, no characters, no floor, no objects, no emissive glow. Fill the entire image with wall material; no margin.",
+  "size": "1024x1024",
+  "quality": "high",
+  "output_format": "png",
+  "background": "opaque"
+}

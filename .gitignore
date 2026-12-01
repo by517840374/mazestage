@@ -1,0 +1,48 @@
+# Gradle files
+.gradle/
+.kotlin/
+build/
+
+# Local configuration file (sdk path, etc)
+local.properties
+.env
+.env.*
+!.env.example
+
+# Log/OS Files
+*.log
+.DS_Store
+
+# Android Studio generated files and folders
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+output.json
+
+# IntelliJ
+*.iml
+.idea/
+misc.xml
+deploymentTargetDropDown.xml
+render.experimental.xml
+
+# Keystore files
+*.jks
+*.keystore
+
+# Google Services (e.g. APIs or Firebase)
+google-services.json
+
+# Android Profiling
+*.hprof
+
+# PICO CLI generated runtime metadata. Keep the checked-in accessibility
+# contract, but ignore future machine/session artifacts under .pico/.
+.pico/*
+!.pico/accessibility/
+!.pico/accessibility/*.json
+
+# Local editor/agent scratch files
+.codex/
+.agents-local/
