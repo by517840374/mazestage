@@ -27,4 +27,6 @@
 
 未来层墙和地砖使用用户提供的象牙白金蓝嵌纹图。原图保存在本目录的 `future_inlaid_wall.source.png` 和 `future_inlaid_floor.source.png`。墙图裁去底部地面及倒影，墙面与地砖都做了窄边混合，方便相邻面片拼接。
 
+未来层以每条连续墙的实际宽高比居中裁切墙图。窄墙裁去两侧，超宽墙裁去上下，保留纹样原始比例。墙体因水波显形而分段时，同一条墙的各段从同一个裁切区域连续取样。地砖沿用原有铺贴方式。
+
 在工程根运行 `python art/materials/build_layer_textures.py` 可重建运行纹理，依赖 Pillow 与 NumPy。运行纹理都在 `app/src/main/assets/textures/`。藤蔓烘焙在入口的少量墙片上，双层天空中的云雾感来自天空贴图。
