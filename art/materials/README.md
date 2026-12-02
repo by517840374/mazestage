@@ -23,6 +23,8 @@
 | 时间层 | 墙面 | 地面 | 天空 |
 | --- | --- | --- | --- |
 | NOW | `ancient_celadon_wall_tile.png`，入口改用局部藤蔓版 `now_ivy_wall.png` | `now_stone_floor.png` | `now_celadon_sky.png` |
-| FUTURE | `future_mist_wall.png` | `future_moonstone_floor.png` | `future_violet_sky.png` |
+| FUTURE | `future_inlaid_wall.png` | `future_inlaid_floor.png` | `future_violet_sky.png` |
 
-在工程根运行 `python art/materials/build_layer_textures.py` 可从旧贴图重建调色版和藤蔓墙，依赖 Pillow 与 NumPy。所有运行纹理都在 `app/src/main/assets/textures/`。藤蔓烘焙在入口的少量墙片上，双层天空中的云雾感来自天空贴图。
+未来层墙和地砖使用用户提供的象牙白金蓝嵌纹图。原图保存在本目录的 `future_inlaid_wall.source.png` 和 `future_inlaid_floor.source.png`。墙图裁去底部地面及倒影，墙面与地砖都做了窄边混合，方便相邻面片拼接。
+
+在工程根运行 `python art/materials/build_layer_textures.py` 可重建运行纹理，依赖 Pillow 与 NumPy。运行纹理都在 `app/src/main/assets/textures/`。藤蔓烘焙在入口的少量墙片上，双层天空中的云雾感来自天空贴图。

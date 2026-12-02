@@ -7,7 +7,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 
-TEXTURES = Path(__file__).resolve().parents[2] / "app/src/main/assets/textures"
+MATERIALS = Path(__file__).resolve().parent
+TEXTURES = MATERIALS.parents[1] / "app/src/main/assets/textures"
 LUMA = (0.2126, 0.7152, 0.0722)
 
 
@@ -22,6 +23,32 @@ def rgb(pixels):
 
 def save(image, name):
     image.save(TEXTURES / (name + ".png"), optimize=True)
+
+
+def blend_tile_edges(image, band):
+    pixels = np.array(image, dtype=np.float32)
+    weights = (1 + np.cos(np.pi * np.arange(band) / band)) * 0.25
+    # Match both edge pairs while preserving the interior of the supplied art.
+    for axis in (0, 1):
+        lines = np.moveaxis(pixels, axis, 0)
+        start = lines[:band]
+        end = lines[-band:][::-1]
+        adjustment = (end - start) * weights[:, None, None]
+        start += adjustment
+        end -= adjustment
+    return rgb(pixels)
+
+
+def save_future_tiles():
+    with Image.open(MATERIALS / "future_inlaid_wall.source.png") as source:
+        # Crop just above the photographed floor and reflections.
+        wall = source.convert("RGB").crop((0, 0, source.width, round(source.height * 0.943)))
+    wall = wall.resize((1024, round(wall.height * 1024 / wall.width)), Image.Resampling.LANCZOS)
+    save(blend_tile_edges(wall, 16), "future_inlaid_wall")
+
+    with Image.open(MATERIALS / "future_inlaid_floor.source.png") as source:
+        floor = source.convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS)
+    save(blend_tile_edges(floor, 12), "future_inlaid_floor")
 
 
 def grade_tile(source, target, midpoint, contrast, saturation=0.0):
@@ -78,8 +105,7 @@ def save_ivy():
 
 if __name__ == "__main__":
     save(grade_tile("ancient_celadon_floor_tile", (105, 119, 111), 95, 0.94, 0.22), "now_stone_floor")
-    save(grade_tile("ancient_celadon_floor_tile", (133, 144, 163), 95, 0.74), "future_moonstone_floor")
-    save(grade_tile("clean_tech_wall_tile", (143, 146, 166), 189, 0.74, 0.06), "future_mist_wall")
+    save_future_tiles()
     grade_sky("now_celadon_sky", (44, 55, 55), (81, 94, 86), 0.35)
     grade_sky("future_violet_sky", (91, 96, 135), (151, 145, 174), 0.30)
     save_ivy()

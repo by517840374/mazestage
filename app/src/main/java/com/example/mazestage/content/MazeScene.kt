@@ -51,8 +51,8 @@ internal enum class MazeLayerTheme(
     ),
     FUTURE(
         "灰紫梦核",
-        "textures/future_mist_wall.png",
-        "textures/future_moonstone_floor.png",
+        "textures/future_inlaid_wall.png",
+        "textures/future_inlaid_floor.png",
         "textures/future_violet_sky.png",
         Color4(0.44f, 0.46f, 0.56f, 1f),
         Color4(0.51f, 0.52f, 0.61f, 1f),

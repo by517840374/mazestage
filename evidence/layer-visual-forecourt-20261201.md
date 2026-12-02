@@ -46,3 +46,11 @@
 PICO 4 Ultra 的系统版本为 `5.15.8.U`，由用户在头显上确认。头显文件安装器显示 APK 解析失败。对交付的 2.4 米版 APK 执行 `aapt dump badging` 和 `apksigner verify --verbose`，确认包名 `com.example.mazestage`、`minSdk=35`、`arm64-v8a` 和有效的 APK Signature Scheme v2 签名。同一 APK 已在 PICO Emulator 6.2.1 安装和启动。头显未通过 ADB 连接，具体 Package Manager 失败码待采集。
 
 当前项目用的是面向 PICO OS 6 的 Spatial SDK 6.2.8，场景依赖该系统的 Stage / Spatial 运行服务。面向仍运行 PICO OS 5 的头显部署，需要单独构建支持其运行时的沉浸式应用。PICO Unity OpenXR SDK 1.4.0 的官方文档列出系统要求为 5.13.0 或更高，可作为适配路线验证。 [PICO 开发者平台](https://developer-cn.picoxr.com/) · [PICO Unity OpenXR SDK](https://github.com/Pico-Developer/PICO-Unity-OpenXR-SDK/blob/main/README.md)
+
+## 2026-12-02 未来层墙面与地砖
+
+采用用户提供的象牙白金蓝嵌纹墙图和地板正视图。墙图裁去底部地面及倒影，输出为 1024 × 543。地砖输出为 1024 × 1024。两张运行贴图的左右、上下相对边缘像素一致，原图和重建说明见 [材质目录说明](../art/materials/README.md)。
+
+Debug APK 构建与 6 项输入、水波定向单测通过。PICO Emulator 6.2.1 的用户 14 首关切至 FUTURE，两张新纹理均加载并显示在入口场景，F6 命令回执耗时 2408 ms。
+
+![未来层墙面和地砖实拍](future-inlaid-textures-20261202.jpg)
