@@ -6,18 +6,18 @@ import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 
+private const val WALL_IMAGE_ASPECT = 768f / 1024f
+private const val WALL_IMAGE_HEIGHT_METERS = 4.6f
+
 /** Aspect-preserving wall UVs shared by all render segments of a run. */
 internal data class WallTextureCrop(
     val imageHeightMeters: Float,
-    val imageAspect: Float,
-    val repeatHorizontally: Boolean,
-    val verticalUvDirection: Float,
     val segmentOffset: Float,
 ) {
-    val imageWidthMeters: Float get() = imageHeightMeters * imageAspect
+    val imageWidthMeters: Float get() = imageHeightMeters * WALL_IMAGE_ASPECT
 
     fun u(x: Float): Float = 0.5f + (segmentOffset + x) / imageWidthMeters
-    fun v(y: Float): Float = 0.5f + verticalUvDirection * y / imageHeightMeters
+    fun v(y: Float): Float = 0.5f + y / imageHeightMeters
 
     fun createMesh(size: Vector3): MeshResource {
         val x = size.x / 2f
@@ -62,17 +62,8 @@ internal data class WallTextureCrop(
     }
 
     companion object {
-        fun forWall(
-            width: Float,
-            height: Float,
-            imageAspect: Float,
-            repeatImageHeight: Float? = null,
-            sourceTopAtV1: Boolean = false,
-        ): WallTextureCrop = WallTextureCrop(
-            imageHeightMeters = maxOf(height, repeatImageHeight ?: width / imageAspect),
-            imageAspect = imageAspect,
-            repeatHorizontally = repeatImageHeight != null,
-            verticalUvDirection = if (sourceTopAtV1) 1f else -1f,
+        fun forHeight(height: Float): WallTextureCrop = WallTextureCrop(
+            imageHeightMeters = maxOf(height, WALL_IMAGE_HEIGHT_METERS),
             segmentOffset = 0f,
         )
     }

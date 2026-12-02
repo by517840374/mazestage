@@ -62,11 +62,6 @@ internal enum class MazeLayerTheme(
         Color4(0.65f, 0.57f, 0.79f, 1f),
     );
 
-    fun wallCrop(width: Float, height: Float): WallTextureCrop = when (this) {
-        NOW -> WallTextureCrop.forWall(width, height, 768f / 1024f, repeatImageHeight = 4.6f, sourceTopAtV1 = true)
-        FUTURE -> WallTextureCrop.forWall(width, height, 1024f / 543f)
-    }
-
     companion object {
         fun forLayer(layer: MazeLayer): MazeLayerTheme = when (layer) {
             MazeLayer.NOW -> NOW
@@ -246,7 +241,6 @@ private class MazeLayerScene private constructor(
                 "closure_wall_${passageKey.replace(':', '_').replace('-', '_')}",
                 size,
                 Vector3(center.x, heightProfile.wallCenterY, center.z),
-                theme,
                 wallTexture,
             )
         }
@@ -417,7 +411,7 @@ private class MazeLayerScene private constructor(
                     val size = if (geometry.passageAlongX(passage)) Vector3(2f, heightProfile.wallHeight, 0.14f)
                                else Vector3(0.14f, heightProfile.wallHeight, 2f)
                     val position = Vector3(center.x, heightProfile.wallCenterY, center.z)
-                    return if (textured) addTexturedWall(root, name, size, position, theme, wallTexture)
+                    return if (textured) addTexturedWall(root, name, size, position, wallTexture)
                         else addBox(root, name, size, position, color)
                 }
 
@@ -852,12 +846,12 @@ private class MazeSurfaceResources : AutoCloseable {
         val mesh = meshes.getOrPut(MeshKey(size.x, size.y, size.z, tile.wallCrop)) {
             tile.wallCrop?.createMesh(size) ?: MeshResource.createBox(size)
         }
-        val repeat = tile.wallCrop?.repeatHorizontally == true
-        val material = materials.getOrPut(Triple(tile.color, tile.texture, repeat)) {
+        val isWall = tile.wallCrop != null
+        val material = materials.getOrPut(Triple(tile.color, tile.texture, isWall)) {
             UnlitMaterial.create().apply {
                 setBaseColor(tile.color)
                 tile.texture?.let { texture ->
-                    if (repeat) setBaseColorTextureParameter(MaterialTextureParameter(texture, REPEATING_WALL_SAMPLER, 0))
+                    if (isWall) setBaseColorTextureParameter(MaterialTextureParameter(texture, REPEATING_WALL_SAMPLER, 0))
                     else setBaseColorTexture(texture)
                 }
             }
@@ -922,7 +916,7 @@ private inline fun forLayerSurface(
             else Vector3(0.12f, heightProfile.wallHeight, run.length)
         val besideEntrance = !run.alongX &&
             abs(abs(run.center.x - doorway.x) - ENTRANCE_HALF_WIDTH) < 0.01f
-        val crop = theme.wallCrop(run.length, size.y)
+        val crop = WallTextureCrop.forHeight(size.y)
         forWallTile("wall_$index", size, Vector3(run.center.x, heightProfile.wallCenterY, run.center.z)) { name, tileSize, position, offset ->
             val texture = if (besideEntrance && position.z in (doorway.z - 1.6f)..doorway.z) ivy else wall
             emit(MazeSurfaceTile(name, tileSize, position, Color4.WHITE, texture,
@@ -935,7 +929,7 @@ private inline fun forLayerSurface(
             else Vector3(FORECOURT_WALL_THICKNESS, FORECOURT_WALL_HEIGHT, run.length)
         val texture = if (run.center.z < doorway.z) ivy else wall
         val position = Vector3(run.center.x, FORECOURT_WALL_HEIGHT / 2f, run.center.z)
-        val crop = theme.wallCrop(run.length, size.y)
+        val crop = WallTextureCrop.forHeight(size.y)
         forWallTile("forecourt_wall_$index", size, position) { name, tileSize, position, offset ->
             emit(MazeSurfaceTile(name, tileSize, position, Color4.WHITE, texture,
                 alongZ = !run.alongX, wallCrop = crop.copy(segmentOffset = offset)))
@@ -944,9 +938,9 @@ private inline fun forLayerSurface(
 }
 
 private fun addTexturedWall(
-    root: Entity, name: String, size: Vector3, position: Vector3, theme: MazeLayerTheme, texture: TextureResource,
+    root: Entity, name: String, size: Vector3, position: Vector3, texture: TextureResource,
 ): Entity {
-    val crop = theme.wallCrop(maxOf(size.x, size.z), size.y)
+    val crop = WallTextureCrop.forHeight(size.y)
     val tile = MazeSurfaceTile(name, size, position, Color4.WHITE, texture, alongZ = size.z > size.x, wallCrop = crop)
     return MazeSurfaceResources().use { resources -> resources.attach(root, tile) }
 }

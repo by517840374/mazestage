@@ -55,10 +55,8 @@ def save_now_wall():
 
 def save_future_tiles():
     with Image.open(MATERIALS / "future_inlaid_wall.source.png") as source:
-        # Crop just above the photographed floor and reflections.
-        wall = source.convert("RGB").crop((0, 0, source.width, round(source.height * 0.943)))
-    wall = wall.resize((1024, round(wall.height * 1024 / wall.width)), Image.Resampling.LANCZOS)
-    save(blend_tile_edges(wall, 16), "future_inlaid_wall")
+        wall = source.convert("RGB").resize((768, 1024), Image.Resampling.LANCZOS)
+    save(blend_tile_edges(wall, 24), "future_inlaid_wall")
 
     save_floor_tile("future_inlaid_floor", 12)
 
