@@ -25,6 +25,8 @@
 | NOW | `ancient_celadon_wall_tile.png`，入口改用局部藤蔓版 `now_ivy_wall.png` | `now_stone_floor.png` | `now_celadon_sky.png` |
 | FUTURE | `future_inlaid_wall.png` | `future_inlaid_floor.png` | `future_violet_sky.png` |
 
+NOW 地板使用用户提供的破旧石砖图 `now_stone_floor.source.png`（2048 × 2048）。运行图缩为 1024 × 1024，四边做 24 像素窄带混合，保留剥落嵌片、苔缝和金蓝残纹。
+
 未来层墙和地砖使用用户提供的象牙白金蓝嵌纹图。原图保存在本目录的 `future_inlaid_wall.source.png` 和 `future_inlaid_floor.source.png`。墙图裁去底部地面及倒影，墙面与地砖都做了窄边混合，方便相邻面片拼接。
 
 未来层以每条连续墙的实际宽高比居中裁切墙图。窄墙裁去两侧，超宽墙裁去上下，保留纹样原始比例。墙体因水波显形而分段时，同一条墙的各段从同一个裁切区域连续取样。地砖沿用原有铺贴方式。

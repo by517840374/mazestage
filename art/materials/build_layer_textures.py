@@ -39,6 +39,12 @@ def blend_tile_edges(image, band):
     return rgb(pixels)
 
 
+def save_floor_tile(name, edge_band):
+    with Image.open(MATERIALS / (name + ".source.png")) as source:
+        floor = source.convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS)
+    save(blend_tile_edges(floor, edge_band), name)
+
+
 def save_future_tiles():
     with Image.open(MATERIALS / "future_inlaid_wall.source.png") as source:
         # Crop just above the photographed floor and reflections.
@@ -46,17 +52,7 @@ def save_future_tiles():
     wall = wall.resize((1024, round(wall.height * 1024 / wall.width)), Image.Resampling.LANCZOS)
     save(blend_tile_edges(wall, 16), "future_inlaid_wall")
 
-    with Image.open(MATERIALS / "future_inlaid_floor.source.png") as source:
-        floor = source.convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS)
-    save(blend_tile_edges(floor, 12), "future_inlaid_floor")
-
-
-def grade_tile(source, target, midpoint, contrast, saturation=0.0):
-    original = np.asarray(load(source), dtype=np.float32)
-    luma = original @ LUMA
-    pixels = np.array(target) + (luma[..., None] - midpoint) * contrast
-    pixels += (original - luma[..., None]) * saturation
-    return rgb(pixels)
+    save_floor_tile("future_inlaid_floor", 12)
 
 
 def grade_sky(name, top, horizon, cloud_detail):
@@ -104,7 +100,7 @@ def save_ivy():
 
 
 if __name__ == "__main__":
-    save(grade_tile("ancient_celadon_floor_tile", (105, 119, 111), 95, 0.94, 0.22), "now_stone_floor")
+    save_floor_tile("now_stone_floor", 24)
     save_future_tiles()
     grade_sky("now_celadon_sky", (44, 55, 55), (81, 94, 86), 0.35)
     grade_sky("future_violet_sky", (91, 96, 135), (151, 145, 174), 0.30)

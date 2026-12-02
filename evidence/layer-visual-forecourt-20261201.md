@@ -64,3 +64,11 @@ Debug APK 构建与 6 项输入、水波定向单测通过。PICO Emulator 6.2.1
 ![未来层入口裁切后实拍](future-wall-crop-entry-20261202.jpg)
 
 [未来层长墙正对实拍](future-wall-crop-side-20261202.jpg)
+
+### NOW 层破旧石砖
+
+使用用户提供的破旧石砖图，保留剥落的浅色嵌片、苔缝和金蓝残纹。运行图为 1024 × 1024，四边做 24 像素窄带混合，相对边缘像素逐一比对一致。前庭与迷宫通道通过既有 `now_stone_floor.png` 入口加载。
+
+Debug APK 构建成功。PICO Emulator 6.2.1（`emulator-5554`）在用户 14 首关通过 F7 回到 NOW，确认站在入口可见新地砖，入口内外均显示同一纹理。真机显示待验证。
+
+![NOW 层破旧石砖的模拟器实拍](now-weathered-floor-20261202.jpg)
