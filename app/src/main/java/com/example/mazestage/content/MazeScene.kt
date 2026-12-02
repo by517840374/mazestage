@@ -31,6 +31,8 @@ private const val DEMO_GATE_ASSET = "asset://models/now_vine_gate_h_weathered.gl
 private const val DEMO_GATE_TAG = "MazeStage"
 private const val FORECOURT_WALL_HEIGHT = 2.4f
 private const val FORECOURT_WALL_THICKNESS = 0.22f
+private const val FLOOR_TILE_CENTER_Y = -0.06f
+private const val FLOOR_TILE_THICKNESS = 0.08f
 
 internal enum class MazeLayerTheme(
     val label: String,
@@ -39,8 +41,10 @@ internal enum class MazeLayerTheme(
     val skyAsset: String,
     val ground: Color4,
     val ceiling: Color4,
-    val guide: Color4,
+    val entranceFrame: Color4,
     val wallAccentAsset: String? = null,
+    val entranceGuide: Color4 = entranceFrame,
+    val entranceGuideEdge: Color4? = null,
 ) {
     NOW(
         "青藤青石",
@@ -60,6 +64,8 @@ internal enum class MazeLayerTheme(
         Color4(0.44f, 0.46f, 0.56f, 1f),
         Color4(0.51f, 0.52f, 0.61f, 1f),
         Color4(0.65f, 0.57f, 0.79f, 1f),
+        entranceGuide = Color4(0.86f, 0.85f, 0.82f, 1f),
+        entranceGuideEdge = Color4(0.66f, 0.64f, 0.60f, 1f),
     );
 
     companion object {
@@ -388,22 +394,34 @@ private class MazeLayerScene private constructor(
             }
             val doorway = geometry.entrance.doorway
             val spawn = geometry.entrance.spawn
-            val sign = theme.guide
+            val frame = theme.entranceFrame
             // The only opening has a readable frame, independent of wall texture.
             addBox(root, "entrance_left_post", Vector3(0.10f, heightProfile.wallHeight, 0.13f),
-                Vector3(doorway.x - ENTRANCE_HALF_WIDTH, heightProfile.wallCenterY, doorway.z), sign)
+                Vector3(doorway.x - ENTRANCE_HALF_WIDTH, heightProfile.wallCenterY, doorway.z), frame)
             addBox(root, "entrance_right_post", Vector3(0.10f, heightProfile.wallHeight, 0.13f),
-                Vector3(doorway.x + ENTRANCE_HALF_WIDTH, heightProfile.wallCenterY, doorway.z), sign)
+                Vector3(doorway.x + ENTRANCE_HALF_WIDTH, heightProfile.wallCenterY, doorway.z), frame)
             addBox(root, "entrance_lintel", Vector3(2.1f, 0.13f, 0.13f),
-                Vector3(doorway.x, heightProfile.wallHeight - 0.03f, doorway.z), sign)
+                Vector3(doorway.x, heightProfile.wallHeight - 0.03f, doorway.z), frame)
+
+            fun addGuideSegment(name: String, width: Float, depth: Float, x: Float, z: Float) {
+                val edge = theme.entranceGuideEdge
+                if (edge == null) {
+                    addBox(root, name, Vector3(width, 0.018f, depth), Vector3(x, 0.008f, z), theme.entranceGuide)
+                    return
+                }
+                // Set the 8 mm rim just above the paving and the inlay 2 mm above the rim.
+                val pavingY = FLOOR_TILE_CENTER_Y + FLOOR_TILE_THICKNESS / 2f
+                addBox(root, "${name}_edge", Vector3(width + 0.016f, 0.004f, depth + 0.016f),
+                    Vector3(x, pavingY, z), edge)
+                addBox(root, name, Vector3(width, 0.006f, depth), Vector3(x, pavingY + 0.001f, z), theme.entranceGuide)
+            }
+
             val lateralLength = kotlin.math.abs(doorway.x - spawn.x)
-            if (lateralLength > 0.05f) addBox(root, "entrance_guide_lateral",
-                Vector3(lateralLength, 0.018f, 0.055f),
-                Vector3((doorway.x + spawn.x) / 2f, 0.008f, spawn.z), sign)
+            if (lateralLength > 0.05f) addGuideSegment("entrance_guide_lateral",
+                lateralLength, 0.055f, (doorway.x + spawn.x) / 2f, spawn.z)
             val forwardLength = kotlin.math.abs(doorway.z - spawn.z)
-            if (forwardLength > 0.05f) addBox(root, "entrance_guide_forward",
-                Vector3(0.055f, 0.018f, forwardLength),
-                Vector3(doorway.x, 0.008f, (doorway.z + spawn.z) / 2f), sign)
+            if (forwardLength > 0.05f) addGuideSegment("entrance_guide_forward",
+                0.055f, forwardLength, doorway.x, (doorway.z + spawn.z) / 2f)
 
                 fun gate(edge: MazeEdge, name: String, color: Color4, textured: Boolean = false): Entity {
                     val passage = geometry.gatePassage(edge)
@@ -955,8 +973,8 @@ private inline fun forFloorTile(
         val offset = (column + 0.5f - columns / 2f) * segmentWidth
         emit(
             "${name}_$column",
-            Vector3(segmentWidth, 0.08f, 2f),
-            Vector3(center.x + offset, -0.06f, center.z),
+            Vector3(segmentWidth, FLOOR_TILE_THICKNESS, 2f),
+            Vector3(center.x + offset, FLOOR_TILE_CENTER_Y, center.z),
         )
     }
 }

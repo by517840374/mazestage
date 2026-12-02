@@ -88,3 +88,11 @@ Debug APK 构建成功。PICO Emulator 6.2.1（`emulator-5554`）在用户 14 �
 Debug APK 与 9 项纹理比例、水波和输入单测通过。PICO Emulator 6.2.1（`emulator-5554`）在用户 14 首关从 NOW 切到 FUTURE，F6 单次回执为 2100 ms。入口正视和右侧围墙近照确认新纹样显示。真机待验证。
 
 ![FUTURE 层竖版墙面实拍](future-wall-portrait-20261202.jpg)
+
+### FUTURE 层珍珠白引导线
+
+入口地面两段引导线使用接近未来墙板的暖珍珠白 `#DBD9D1`，每侧留 8 毫米暖灰细边，贴近地砖表面。入口门框颜色单独配置。
+
+Debug APK 与 9 项相关单测通过。在 PICO Emulator 6.2.1 的用户 14 首关切到 FUTURE，从入口平视和向下 28° 检查地砖上的引导线。真机待验证。
+
+![FUTURE 层珍珠白引导线实拍](future-pearl-guide-20261202.jpg)
