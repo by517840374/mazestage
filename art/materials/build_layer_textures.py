@@ -45,6 +45,14 @@ def save_floor_tile(name, edge_band):
     save(blend_tile_edges(floor, edge_band), name)
 
 
+def save_now_wall():
+    with Image.open(MATERIALS / "now_ancient_wall.source.png") as source:
+        wall = source.convert("RGB").resize((768, 1024), Image.Resampling.LANCZOS)
+    # Lift the dark midtones for the unlit material while keeping the source palette.
+    midtone_curve = [round(255 * (value / 255) ** 0.84) for value in range(256)]
+    save(blend_tile_edges(wall.point(midtone_curve * 3), 24), "now_ancient_wall")
+
+
 def save_future_tiles():
     with Image.open(MATERIALS / "future_inlaid_wall.source.png") as source:
         # Crop just above the photographed floor and reflections.
@@ -72,14 +80,14 @@ def grade_sky(name, top, horizon, cloud_detail):
 
 
 def save_ivy():
-    stone = load("ancient_celadon_wall_tile").convert("RGBA")
+    stone = load("now_ancient_wall").convert("RGBA")
     stems = Image.new("RGBA", stone.size)
     draw = ImageDraw.Draw(stems)
     rng = random.Random(42)
     colors = [(64, 81, 45), (77, 94, 54), (94, 108, 63), (57, 77, 42)]
     for start_x, length, drift in [(170, 580, 85), (350, 415, 90), (650, 650, -110), (825, 320, -50)]:
         phase = rng.random() * 5.0
-        path = [(start_x + drift * y / length + 24 * math.sin(y / 62 + phase), y)
+        path = [((start_x + drift * y / length + 24 * math.sin(y / 62 + phase)) * stone.width / 1024, y)
                 for y in range(0, length, 4)]
         draw.line(path, fill=(44, 58, 33, 255), width=6)
         for index in range(5, len(path) - 3, 5):
@@ -96,11 +104,13 @@ def save_ivy():
     shadow_alpha = stems.getchannel("A").filter(ImageFilter.GaussianBlur(4)).point(lambda value: value // 2)
     shadow = Image.new("RGBA", stone.size, (25, 35, 27))
     shadow.putalpha(shadow_alpha)
-    save(Image.alpha_composite(Image.alpha_composite(stone, shadow), stems).convert("RGB"), "now_ivy_wall")
+    wall = Image.alpha_composite(Image.alpha_composite(stone, shadow), stems).convert("RGB")
+    save(blend_tile_edges(wall, 24), "now_ivy_wall")
 
 
 if __name__ == "__main__":
     save_floor_tile("now_stone_floor", 24)
+    save_now_wall()
     save_future_tiles()
     grade_sky("now_celadon_sky", (44, 55, 55), (81, 94, 86), 0.35)
     grade_sky("future_violet_sky", (91, 96, 135), (151, 145, 174), 0.30)

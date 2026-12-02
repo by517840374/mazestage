@@ -22,10 +22,12 @@
 
 | 时间层 | 墙面 | 地面 | 天空 |
 | --- | --- | --- | --- |
-| NOW | `ancient_celadon_wall_tile.png`，入口改用局部藤蔓版 `now_ivy_wall.png` | `now_stone_floor.png` | `now_celadon_sky.png` |
+| NOW | `now_ancient_wall.png`，部分入口墙面使用同底图的藤蔓版 `now_ivy_wall.png` | `now_stone_floor.png` | `now_celadon_sky.png` |
 | FUTURE | `future_inlaid_wall.png` | `future_inlaid_floor.png` | `future_violet_sky.png` |
 
 NOW 地板使用用户提供的破旧石砖图 `now_stone_floor.source.png`（2048 × 2048）。运行图缩为 1024 × 1024，四边做 24 像素窄带混合，保留剥落嵌片、苔缝和金蓝残纹。
+
+NOW 古墙使用用户提供的竖版贴片 `now_ancient_wall.source.png`（1536 × 2048）。运行图为 768 × 1024，略提亮中间调并混合边缘。`WallTextureCrop.kt` 按原比例取样，默认以贴图全高覆盖 4.6 米主墙，低围墙取竖向的一部分，长墙沿水平方向连续重复。入口藤蔓版从同一底图生成。
 
 未来层墙和地砖使用用户提供的象牙白金蓝嵌纹图。原图保存在本目录的 `future_inlaid_wall.source.png` 和 `future_inlaid_floor.source.png`。墙图裁去底部地面及倒影，墙面与地砖都做了窄边混合，方便相邻面片拼接。
 

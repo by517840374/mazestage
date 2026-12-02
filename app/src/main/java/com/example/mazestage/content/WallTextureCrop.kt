@@ -6,18 +6,18 @@ import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 
-// Dimensions of future_inlaid_wall.png, after cropping out the source floor.
-private const val WALL_IMAGE_ASPECT = 1024f / 543f
-
-/** One aspect-preserving image crop for the whole run, sliced by its render segments. */
-internal data class FutureWallCrop(
+/** Aspect-preserving wall UVs shared by all render segments of a run. */
+internal data class WallTextureCrop(
     val imageHeightMeters: Float,
+    val imageAspect: Float,
+    val repeatHorizontally: Boolean,
+    val verticalUvDirection: Float,
     val segmentOffset: Float,
 ) {
-    val imageWidthMeters: Float get() = imageHeightMeters * WALL_IMAGE_ASPECT
+    val imageWidthMeters: Float get() = imageHeightMeters * imageAspect
 
     fun u(x: Float): Float = 0.5f + (segmentOffset + x) / imageWidthMeters
-    fun v(y: Float): Float = 0.5f - y / imageHeightMeters
+    fun v(y: Float): Float = 0.5f + verticalUvDirection * y / imageHeightMeters
 
     fun createMesh(size: Vector3): MeshResource {
         val x = size.x / 2f
@@ -55,14 +55,25 @@ internal data class FutureWallCrop(
         face(backBottomLeft, backBottomRight, frontBottomRight, frontBottomLeft, cap)
 
         return MeshResource.createWithMeshModel(
-            name = "future_wall_crop",
+            name = "wall_texture_crop",
             model = MeshModel(positions = positions, triangleIndices = indices, uv0 = uv),
             bounds = BoundingBox(center = Vector3(0f, 0f, 0f), halfExtent = Vector3(x, y, z)),
         )
     }
 
     companion object {
-        fun forWall(width: Float, height: Float): FutureWallCrop =
-            FutureWallCrop(maxOf(height, width / WALL_IMAGE_ASPECT), segmentOffset = 0f)
+        fun forWall(
+            width: Float,
+            height: Float,
+            imageAspect: Float,
+            repeatImageHeight: Float? = null,
+            sourceTopAtV1: Boolean = false,
+        ): WallTextureCrop = WallTextureCrop(
+            imageHeightMeters = maxOf(height, repeatImageHeight ?: width / imageAspect),
+            imageAspect = imageAspect,
+            repeatHorizontally = repeatImageHeight != null,
+            verticalUvDirection = if (sourceTopAtV1) 1f else -1f,
+            segmentOffset = 0f,
+        )
     }
 }
