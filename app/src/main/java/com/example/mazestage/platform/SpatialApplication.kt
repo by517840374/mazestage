@@ -7,6 +7,6 @@ import com.example.mazestage.mainApp
 class SpatialApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        launch(::mainApp)
+        launch { mainApp(this, this@SpatialApplication) }
     }
 }

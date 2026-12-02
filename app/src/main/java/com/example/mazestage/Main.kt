@@ -1,15 +1,35 @@
 package com.example.mazestage
 
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import com.example.mazestage.content.HomeStage
+import com.example.mazestage.content.MazeHomeState
+import com.example.mazestage.platform.MazePlayActivity
 import com.pico.spatial.ui.design.PicoTheme
-import com.pico.spatial.ui.foundation.dsl.DefaultStage
+import com.pico.spatial.ui.foundation.dsl.DefaultWindowContainer
 import com.pico.spatial.ui.foundation.dsl.SpatialAppScope
+import com.pico.spatial.ui.foundation.dsl.Stage
 
-fun mainApp(scope: SpatialAppScope) =
+internal const val MAZE_MENU_WINDOW = "MazeMenu"
+internal const val MAZE_PLAY_STAGE = "MazePlay"
+
+fun mainApp(scope: SpatialAppScope, context: Context) =
     with(scope) {
-        DefaultStage {
+        val home by lazy { MazeHomeState(context.applicationContext) }
+        DefaultWindowContainer {
             PicoTheme {
-                HomeStage()
+                Box(Modifier.fillMaxSize().background(Color(0xFFE3EAE4))) {
+                    HomeStage(home, immersive = false)
+                }
+            }
+        }
+        Stage(id = MAZE_PLAY_STAGE, targetActivity = MazePlayActivity::class.java) {
+            PicoTheme {
+                HomeStage(home, immersive = true)
             }
         }
     }

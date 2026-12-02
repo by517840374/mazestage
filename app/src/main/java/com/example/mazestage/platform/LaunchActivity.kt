@@ -4,8 +4,11 @@ import android.view.KeyEvent
 import com.example.mazestage.BuildConfig
 import com.example.mazestage.input.MazeDebugKeyboard
 import com.pico.spatial.ui.platform.stub.SpatialLaunchActivity
+import com.pico.spatial.ui.platform.stub.SpatialStubActivity
 
-class LaunchActivity : SpatialLaunchActivity() {
+class LaunchActivity : SpatialLaunchActivity()
+
+class MazePlayActivity : SpatialStubActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (BuildConfig.DEBUG && !hasFocus) MazeDebugKeyboard.clearMovement()

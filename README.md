@@ -86,7 +86,7 @@ Debug APK 还提供一条仅用于模拟器验收的“Debug 回放 P1→K→P2�
 
 ### 模拟器键盘验证
 
-重装并启动后，迷宫档案页只显示菜单。此时 3D 空间视野可能全黑。选档并按「从入口进入」后，才会加载天空和迷宫墙体。
+启动后，迷宫档案出现在共享空间的平面窗口中。选择档案后才打开沉浸式场景，随后按「从入口进入」。关内按「保存并返回档案」可关闭沉浸场景并重新显示档案窗口。 [菜单显示与往返复测](evidence/planar-archive-menu-20261202.md)
 
 Debug 版进入关卡后，↑↓←→ 按视线方向移动虚拟角色，支持长按和斜向移动。方向键与左摇杆使用相同的碰撞、机关和移动速度。F6 在 NOW / FUTURE 间切换，F7 重置本关并回到 NOW 入口。切层、重置、回放和窗口失焦会清除已按住的方向键。
 
@@ -106,7 +106,7 @@ Debug 版进入关卡后，↑↓←→ 按视线方向移动虚拟角色，支�
 
 ### 模拟器里出现卧室画面
 
-若窗口全黑且设备查不到应用进程，可用 `pico-cli log --device emulator-5554 --regex 'Kill self because of LowMemory'` 检查 Spatial 运行时日志。此故障曾在 AVD 只剩约 200 MB 可用内存时出现，重启同一个 AVD 后恢复。档案页的截图若仍全黑，可用 UI 树分辨菜单是否活着，进关后用空间 FOV 截图验证场景。 [方向键与黑屏复测](evidence/keyboard-movement-20261202.md)
+若窗口全黑且设备查不到应用进程，可用 `pico-cli log --device emulator-5554 --regex 'Kill self because of LowMemory'` 检查 Spatial 运行时日志。此故障曾在 AVD 只剩约 200 MB 可用内存时出现，重启同一个 AVD 后恢复。现版档案页可用空间 FOV 截图检查窗口。 [历史黑屏与方向键复测](evidence/keyboard-movement-20261202.md)
 
 PICO Emulator 的 W/A/S/D 当前用于平移模拟头显，**不是本应用的摇杆行走**。按它们走出初始位置约 0.5 米时，PICO Spatial 安全模式会逐渐显示模拟的真实房间；约 1 米时透视已很明显，1.5 米时完全透视。此时应用进程仍在运行，不是跳转到卧室 Demo。2026-11-23 在 `emulator-5554` 实测 0.4 米正常、0.6 米开始出现卧室、1 米卧室占据视野，日志同时出现 `safeGuardEnabled=true`。
 

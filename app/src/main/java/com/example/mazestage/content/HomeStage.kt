@@ -1,5 +1,6 @@
 package com.example.mazestage.content
 
+import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
@@ -26,15 +27,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.tracking.controller.ControllerActionData
 import com.pico.spatial.tracking.controller.ControllerTrackingProvider
 import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import com.pico.spatial.ui.design.Button
+import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.SpatialView
+import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
+import com.pico.spatial.ui.platform.containers.OpenStageResult
+import com.pico.spatial.ui.platform.containers.StageStyle
 import com.example.mazestage.BuildConfig
+import com.example.mazestage.MAZE_MENU_WINDOW
+import com.example.mazestage.MAZE_PLAY_STAGE
 import com.example.mazestage.input.MazeCommand
 import com.example.mazestage.input.MazeDebugKeyboard
 import kotlinx.coroutines.CancellationException
@@ -43,37 +49,35 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
 
-private enum class MazeScreen { PROFILES, HELP, ENTRY, PLAYING, RESULT, HUB, GALLERY, ERROR }
+internal enum class MazeScreen(val needsStage: Boolean = false) {
+    PROFILES, HELP, ENTRY(true), PLAYING(true), RESULT(true), HUB(true), GALLERY, ERROR,
+}
 
-private data class ActiveMaze(
+internal data class ActiveMaze(
     val profileId: String,
     val level: MazeSavedLevel,
     val layout: MazeLayout,
     val resumeAtSafePoint: Boolean = false,
 )
 
-/** Profile selection, level entry, Spatial play and the persistent completion loop. */
-@Composable
-fun HomeStage() {
-    val context = LocalContext.current
-    val store = remember(context) { MazeProgressStore(context) }
-    val initial = remember(store) { runCatching { store.snapshot() } }
-    var profiles by remember { mutableStateOf(initial.getOrNull()?.profiles.orEmpty()) }
-    var profile by remember { mutableStateOf(initial.getOrNull()?.profile()) }
-    var screen by remember {
-        mutableStateOf(
-            when {
-                initial.isFailure -> MazeScreen.ERROR
-                initial.getOrNull()?.profiles.orEmpty().isEmpty() -> MazeScreen.HELP
-                else -> MazeScreen.PROFILES
-            },
-        )
-    }
-    var error by remember { mutableStateOf(initial.exceptionOrNull()?.message ?: "") }
-    var active by remember { mutableStateOf<ActiveMaze?>(null) }
-    var receipt by remember { mutableStateOf<MazeCompletionReceipt?>(null) }
-    var selectedGalleryReceipt by remember { mutableStateOf<MazeCompletionReceipt?>(null) }
-    var helpReturnScreen by remember { mutableStateOf(MazeScreen.PROFILES) }
+/** Navigation and the selected run are shared by the menu window and the Stage. */
+internal class MazeHomeState(context: Context) {
+    val store = MazeProgressStore(context)
+    private val initial = runCatching { store.snapshot() }
+    var profiles by mutableStateOf(initial.getOrNull()?.profiles.orEmpty())
+    var profile by mutableStateOf(initial.getOrNull()?.profile())
+    var screen by mutableStateOf(
+        when {
+            initial.isFailure -> MazeScreen.ERROR
+            profiles.isEmpty() -> MazeScreen.HELP
+            else -> MazeScreen.PROFILES
+        },
+    )
+    var error by mutableStateOf(initial.exceptionOrNull()?.message ?: "")
+    var active by mutableStateOf<ActiveMaze?>(null)
+    var receipt by mutableStateOf<MazeCompletionReceipt?>(null)
+    var selectedGalleryReceipt by mutableStateOf<MazeCompletionReceipt?>(null)
+    var helpReturnScreen by mutableStateOf(MazeScreen.PROFILES)
 
     fun refresh() {
         val current = store.snapshot()
@@ -120,10 +124,42 @@ fun HomeStage() {
             screen = MazeScreen.ENTRY
         } catch (cause: Throwable) { fail(cause) }
     }
+}
+
+@Composable
+internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
+    val navigator = LocalSpatialNavigator.current
+    if (immersive) {
+        DisposableEffect(Unit) {
+            navigator.closeWindowContainer(MAZE_MENU_WINDOW)
+            onDispose {
+                if (screen.needsStage) {
+                    active = null
+                    screen = MazeScreen.PROFILES
+                    navigator.openWindowContainer(MAZE_MENU_WINDOW)
+                }
+            }
+        }
+    }
+    if (screen.needsStage != immersive) {
+        LaunchedEffect(immersive) {
+            if (immersive) {
+                navigator.openWindowContainer(MAZE_MENU_WINDOW)
+                navigator.closeStage()
+            } else {
+                when (val result = navigator.openStage(MAZE_PLAY_STAGE, StageStyle.Full)) {
+                    is OpenStageResult.Allowed -> Unit
+                    is OpenStageResult.NotAllowed -> fail(IllegalStateException("系统暂时不允许打开沉浸场景"))
+                    is OpenStageResult.Error -> fail(IllegalStateException("沉浸场景打开失败（${result.code}）"))
+                }
+            }
+        }
+        if (!immersive) CenteredMenu("正在打开迷宫") {}
+        return@with
+    }
 
     when (screen) {
         MazeScreen.PROFILES -> CenteredMenu("迷宫档案") {
-            Text("记忆迷宫")
             Text("选择自己的档案；老用户会继续上次的地图与机关状态。")
             Spacer(Modifier.height(18.dp))
             LazyColumn(
@@ -720,7 +756,7 @@ private fun CenteredMenu(title: String, content: @Composable ColumnScope.() -> U
     Column(Modifier.fillMaxSize().padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
-        Text(title)
+        Text(title, style = PicoTheme.typography.headlineMedium)
         Spacer(Modifier.height(16.dp))
         content()
     }
