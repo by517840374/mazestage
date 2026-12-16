@@ -8,6 +8,20 @@ import kotlin.math.PI
 import kotlin.math.atan2
 
 class MazeHeadingTest {
+    @Test fun threeSnapTurnsFaceSidewaysAndOppositeTurnsRestoreHeading() {
+        val forward = Vector3(0f, 0f, -1f)
+        for (right in listOf(true, false)) {
+            var heading = Quat(Vector3(0f, 1f, 0f), 0f)
+            val angle = if (right) 30f else -30f
+            repeat(3) { heading = turnedHeading(heading, angle) }
+            val turned = heading.conjugate().rotateVector(forward)
+            assertEquals(if (right) 1f else -1f, turned.x, 0.001f)
+            assertEquals(0f, turned.z, 0.001f)
+            repeat(3) { heading = turnedHeading(heading, -angle) }
+            assertEquals(-1f, heading.conjugate().rotateVector(forward).z, 0.001f)
+        }
+    }
+
     @Test fun initialHeadingMakesWorldForwardEqualMazeForward() {
         val axis = Vector3(0f, 1f, 0f)
         val localForward = Vector3(0f, 0f, -1f)

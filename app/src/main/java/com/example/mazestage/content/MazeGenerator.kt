@@ -22,17 +22,20 @@ object MazeGenerator {
     }
 
     fun generate(seed: Long): MazeLayout {
-        return generateInternal(seed, requireDualLayer = true)
+        return generateInternal(seed, requireDualLayer = true, branching = true)
     }
 
     /** Generates a deterministic independent topology for the FUTURE layer. */
-    internal fun generateTopologyVariant(seed: Long): MazeLayout =
-        generateInternal(seed xor -3335678366873096957L, requireDualLayer = false)
+    internal fun generateTopologyVariant(seed: Long, branching: Boolean = false): MazeLayout =
+        generateInternal(seed xor -3335678366873096957L, requireDualLayer = false, branching = branching)
 
-    private fun generateInternal(seed: Long, requireDualLayer: Boolean): MazeLayout {
+    private fun generateInternal(seed: Long, requireDualLayer: Boolean, branching: Boolean): MazeLayout {
         repeat(64) { attempt ->
             val rng = Random(mixSeed(seed + attempt.toLong() * -7046029254386353131L))
-            val candidate = candidate(seed, rng)
+            val candidate = candidate(seed, rng, branching, sharedTimeline = requireDualLayer)
+            if (requireDualLayer && (candidate.reconfigurations.size < 4 || candidate.stars.size != 3 ||
+                    candidate.junctionCount < 27 || candidate.lastingJunctions < 18)) return@repeat
+            if (branching && (candidate.minimumSolutionSteps < 36 || candidate.decisionBudget !in 30..50)) return@repeat
             if (LayoutValidator.validate(candidate).isEmpty() &&
                 (!requireDualLayer || MazeDualLayerValidator.validate(candidate).isEmpty()) &&
                 candidate.decisionBudget in 30..50 && candidate.minimumSolutionSteps >= 28) {
@@ -50,10 +53,12 @@ object MazeGenerator {
         return value xor (value ushr 31)
     }
 
-    private fun candidate(seed: Long, rng: Random): MazeLayout {
+    private fun candidate(seed: Long, rng: Random, branching: Boolean, sharedTimeline: Boolean): MazeLayout {
         val start = MazeCell(4, 0, MazeNode.S)
         val sSign = if (rng.nextBoolean()) -1 else 1
-        val sCoordinates = grow(
+        val sCoordinates = if (branching) {
+            listOf(4 to 0) + (0..8).map { it to 1 } + (0..8).filter { it != 4 }.map { it to 2 }
+        } else grow(
             base = listOf(4 to 0, 4 to 1, 4 + sSign to 1, 4 + sSign to 2, 4 - sSign to 1),
             optional = listOf(
                 4 - sSign to 2,
@@ -68,11 +73,11 @@ object MazeGenerator {
             MazeCell(col, row, MazeNode.S)
         }
         val s = sCells.associateBy { it.col to it.row }
-        val sPassages = regionPassages(sCells, start, rng)
+        val sPassages = if (branching) entranceForks(s, rng) else regionPassages(sCells, start, rng)
 
         val hCoordinates = mutableListOf(3 to 3, 4 to 3, 5 to 3, 4 to 4)
         if (rng.nextBoolean()) hCoordinates.add((if (rng.nextBoolean()) 3 else 5) to 4)
-        if (rng.nextBoolean()) hCoordinates.add((if (rng.nextBoolean()) 3 else 5) to 5)
+        if (!branching && rng.nextBoolean()) hCoordinates.add((if (rng.nextBoolean()) 3 else 5) to 5)
         val h = hCoordinates.map { MazeCell(it.first, it.second, MazeNode.H) }
         val hByGrid = h.associateBy { it.col to it.row }
         val hPassages = listOf(
@@ -130,8 +135,13 @@ object MazeGenerator {
         val ePassages = regionPassages(e, eEntry, rng)
         val exit = farthest(eEntry, e, ePassages) { it.row >= 7 }
 
-        val cells = sCells + h + a + c + e
-        val passages = sPassages + hPassages + aPassages + cPassages + ePassages + listOf(
+        val cells = (sCells + h + a + c + e).toMutableList()
+        val passages = (sPassages + hPassages + aPassages + cPassages + ePassages).toMutableList()
+        if (branching) {
+            addBlindTurn(cells, passages, aEntry, key, rng)
+            addBlindTurn(cells, passages, cEntry, p3, rng)
+        }
+        passages += listOf(
             MazePassage(s.getValue(4 + sSign to 2), hByGrid.getValue(4 + sSign to 3), MazeEdge.S_H),
             MazePassage(hByGrid.getValue(3 to 3), aEntry, MazeEdge.H_A),
             MazePassage(hByGrid.getValue(5 to 3), cEntry, MazeEdge.H_C),
@@ -143,13 +153,123 @@ object MazeGenerator {
         val safeCells = mapOf(MazeNode.S to start, MazeNode.H to hByGrid.getValue(4 to 3),
             MazeNode.A to key, MazeNode.C to p3, MazeNode.E to exit)
         val side = if (rng.nextBoolean()) EntranceSide.LEFT else EntranceSide.RIGHT
-        val base = MazeLayout(seed, cells, passages, triggerCells, safeCells, entranceFor(start, side))
-        return addReconfigurations(base, rng)
+        val original = MazeLayout(seed, cells, passages, triggerCells, safeCells, entranceFor(start, side), branching = branching)
+        if (!sharedTimeline) return addReconfigurations(original, rng)
+        val stars = listOf(MazeNode.S, MazeNode.A, MazeNode.C).mapNotNull { node ->
+            cells.filter { cell -> cell.node == node && cell !in triggerCells.values && cell !in safeCells.values &&
+                passages.count { it.first == cell || it.second == cell } == 1
+            }.shuffled(rng).firstOrNull()
+        }
+        val protected = (stars + triggerCells.values + safeCells.values).toSet()
+        for (node in listOf(MazeNode.A, MazeNode.C, MazeNode.E, MazeNode.S)) {
+            addLoop(cells, passages, node, protected, rng)
+        }
+        val base = original.copy(stars = stars)
+        val timePassages = buildMap {
+            fun divide(origin: MazeCell, distance: Int, openIn: MazeLayer) {
+                val near = mutableSetOf(origin)
+                repeat(distance) {
+                    val adjacent = passages.filter { it.gate == null && (it.first in near || it.second in near) }
+                    adjacent.forEach { near += it.first; near += it.second }
+                }
+                for (passage in passages) {
+                    if (passage.gate == null && (passage.first in near) != (passage.second in near)) {
+                        put(mazePassageKey(passage), openIn)
+                    }
+                }
+            }
+            divide(start, 0, MazeLayer.FUTURE)
+            divide(triggerCells.getValue(MazeTrigger.P1), 0, MazeLayer.NOW)
+            divide(aEntry, 1 + rng.nextInt(2), MazeLayer.FUTURE)
+            divide(cEntry, 1 + rng.nextInt(2), MazeLayer.NOW)
+            divide(eEntry, 1, MazeLayer.FUTURE)
+        }
+        return addReconfigurations(base.copy(timePassages = timePassages), rng)
+    }
+
+    private fun entranceForks(grid: Map<Pair<Int, Int>, MazeCell>, rng: Random): List<MazePassage> = buildList {
+        fun join(first: Pair<Int, Int>, second: Pair<Int, Int>) {
+            add(MazePassage(grid.getValue(first), grid.getValue(second)))
+        }
+        join(4 to 0, 4 to 1)
+        for (side in listOf(-1, 1)) {
+            fun column(distance: Int) = 4 + side * distance
+            for (distance in 1..4) join(column(distance - 1) to 1, column(distance) to 1)
+            val turn = 2 + rng.nextInt(2)
+            join(column(turn) to 1, column(turn) to 2)
+            for (distance in turn downTo 2) join(column(distance) to 2, column(distance - 1) to 2)
+            val split = rng.nextBoolean()
+            for (distance in turn + 1..4) {
+                val previous = if (split && distance == 4) column(4) to 1 else column(distance - 1) to 2
+                join(previous, column(distance) to 2)
+            }
+        }
+    }
+
+    private fun addLoop(
+        cells: MutableList<MazeCell>, passages: MutableList<MazePassage>, node: MazeNode,
+        protected: Set<MazeCell>, rng: Random,
+    ) {
+        val occupied = cells.mapTo(mutableSetOf()) { it.col to it.row }
+        val degree = cells.associateWith { cell -> passages.count { it.first == cell || it.second == cell } }
+        val options = passages.filter { edge ->
+            edge.gate == null && edge.first.node == node && edge.first !in protected && edge.second !in protected
+        }.shuffled(rng).sortedByDescending { edge ->
+            listOf(edge.first, edge.second).count { degree[it] == 2 }
+        }
+        for (edge in options) {
+            for (side in listOf(-1, 1).shuffled(rng)) {
+                val across = (edge.first.row - edge.second.row) * side
+                val down = (edge.second.col - edge.first.col) * side
+                fun offset(cell: MazeCell) = MazeCell(cell.col + across, cell.row + down, node)
+                val first = offset(edge.first)
+                val second = offset(edge.second)
+                if (listOf(first, second).any { it.row !in 1..9 || it.col !in -4..13 || (it.col to it.row) in occupied }) continue
+                cells += listOf(first, second)
+                passages += listOf(MazePassage(edge.first, first), MazePassage(first, second), MazePassage(second, edge.second))
+                return
+            }
+        }
+        val open = passages.mapTo(mutableSetOf()) { mazePassageKey(it) }
+        val byGrid = cells.filter { it.node == node && it !in protected }.associateBy { it.col to it.row }
+        val shortcut = byGrid.values.flatMap { first ->
+            neighbors(first, byGrid).map { second -> MazePassage(first, second) }
+        }.filter { mazePassageKey(it) !in open && (node != MazeNode.S || abs(it.first.col - 4) >= 3) }
+            .shuffled(rng).maxByOrNull { edge -> listOf(edge.first, edge.second).count { degree[it] == 2 } }
+        if (shortcut != null) passages += shortcut
+    }
+
+    private fun addBlindTurn(
+        cells: MutableList<MazeCell>, passages: MutableList<MazePassage>,
+        entry: MazeCell, target: MazeCell, rng: Random,
+    ) {
+        val occupied = cells.map { it.col to it.row }.toSet()
+        val directions = listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
+        val origins = cells.filter { cell ->
+            cell.node == entry.node && cell != target &&
+                passages.count { it.first == cell || it.second == cell } >= (if (cell == entry) 1 else 2)
+        }.shuffled(rng)
+        for (origin in origins) {
+            for ((across, down) in directions.shuffled(rng)) {
+                val first = origin.col + across to origin.row + down
+                if (first in occupied || first.second !in 3..9) continue
+                for (sign in listOf(-1, 1)) {
+                    val end = first.first + sign * down to first.second + sign * across
+                    if (end in occupied || end.second !in 3..9) continue
+                    val bend = MazeCell(first.first, first.second, entry.node)
+                    val deadEnd = MazeCell(end.first, end.second, entry.node)
+                    cells += listOf(bend, deadEnd)
+                    passages += listOf(MazePassage(origin, bend), MazePassage(bend, deadEnd))
+                    return
+                }
+            }
+        }
     }
 
     /** Select remote internal loops that can be closed without breaking the objective chain. */
     private fun addReconfigurations(layout: MazeLayout, rng: Random): MazeLayout {
-        fun reaches(state: MazeState, origin: MazeCell, target: MazeCell, blocked: String): Boolean {
+        fun reaches(state: MazeState, origin: MazeCell, target: MazeCell, blocked: String,
+                    previous: Set<String> = emptySet()): Boolean {
             val open = MazeGraph.openEdges(state)
             val reached = mutableSetOf(origin)
             val queue = ArrayDeque<MazeCell>()
@@ -157,13 +277,14 @@ object MazeGenerator {
             while (queue.isNotEmpty()) {
                 val current = queue.removeFirst()
                 for (passage in layout.passages) {
-                    if (mazePassageKey(passage) == blocked) continue
-                    if (passage.gate != null && passage.gate !in open) continue
                     val other = when (current) {
                         passage.first -> passage.second
                         passage.second -> passage.first
                         else -> continue
                     }
+                    if (passage.gate != null && passage.gate !in open) continue
+                    val key = mazePassageKey(passage)
+                    if (key == blocked || key in previous) continue
                     if (other == target) return true
                     if (reached.add(other)) queue.addLast(other)
                 }
@@ -179,7 +300,10 @@ object MazeGenerator {
         )
         val closureCandidates = layout.passages
             .filter { it.gate == null }
+            .filter { mazePassageKey(it) !in layout.timePassages }
+            .filter { !layout.branching || it.first.node != MazeNode.S }
             .filter { passage ->
+                if (layout.branching) return@filter true
                 val key = mazePassageKey(passage)
                 objectives.all { (state, pair) ->
                     reaches(state, layout.safeCells.getValue(pair.first), layout.triggerCells.getValue(pair.second), key)
@@ -193,10 +317,15 @@ object MazeGenerator {
             .shuffled(rng)
             .toMutableList()
         val selected = mutableListOf<MazeReconfiguration>()
+        val limit = if (layout.sharedTimeline) minOf(7, (50 - layout.junctionCount) / 3) else 8
         var attempts = 0
         for (trigger in triggerCandidates) {
             val chosen = closureCandidates.firstOrNull { passage ->
                 if (++attempts > 160) return@firstOrNull false
+                if (layout.branching) {
+                    return@firstOrNull reaches(MazeState.T0, passage.first, passage.second,
+                        mazePassageKey(passage), selected.map { it.closureKey }.toSet())
+                }
                 val change = MazeReconfiguration(
                     id = "R${selected.size + 1}",
                     triggerCellId = "${trigger.col},${trigger.row}",
@@ -210,7 +339,7 @@ object MazeGenerator {
                 closureKey = mazePassageKey(chosen),
             )
             closureCandidates.remove(chosen)
-            if (selected.size >= 8 || attempts > 160) break
+            if (selected.size >= limit || attempts > 160) break
         }
         return layout.copy(reconfigurations = selected)
     }
@@ -302,7 +431,15 @@ object LayoutValidator {
         val errors = mutableListOf<String>()
         val cells = layout.cells
         val byGrid = cells.associateBy { it.col to it.row }
-        if (cells.size !in 23..64) errors += "Cell count outside 23..64"
+        if (cells.size !in 23..72) errors += "Cell count outside 23..72"
+        if (layout.stars.isNotEmpty()) {
+            if (layout.stars.size != 3 || layout.stars.map { it.node }.toSet() != setOf(MazeNode.S, MazeNode.A, MazeNode.C))
+                errors += "Need three distinct exploration stars"
+            for (star in layout.stars) {
+                if (star !in cells || star in layout.triggerCells.values || star in layout.safeCells.values ||
+                    layout.passages.count { it.first == star || it.second == star } != 1) errors += "Invalid star location"
+            }
+        }
         if (byGrid.size != cells.size) errors += "Duplicate cell coordinate"
         if (layout.safeCells.keys != MazeNode.entries.toSet()) errors += "Missing safe cells"
         if (layout.triggerCells.keys != MazeTrigger.entries.toSet()) errors += "Missing triggers"
@@ -341,6 +478,13 @@ object LayoutValidator {
             if (layout.passages.count { it.gate == gate } != 1) errors += "Need one $gate gate"
         }
         val passageKeys = layout.passages.associateBy(::mazePassageKey)
+        if (layout.sharedTimeline) {
+            if (!layout.timePassages.values.containsAll(MazeLayer.entries)) errors += "Need both time layers"
+            for (key in layout.timePassages.keys) {
+                if (key !in passageKeys || passageKeys[key]?.gate != null) errors += "Invalid time passage $key"
+                if (layout.reconfigurations.any { it.closureKey == key }) errors += "Conflicting wall $key"
+            }
+        }
         val reconfigurationIds = mutableSetOf<String>()
         for (change in layout.reconfigurations) {
             if (!reconfigurationIds.add(change.id)) errors += "Duplicate reconfiguration ${change.id}"

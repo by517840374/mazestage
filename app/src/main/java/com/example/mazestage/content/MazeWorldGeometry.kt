@@ -3,6 +3,9 @@ package com.example.mazestage.content
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.roundToInt
+
+internal const val HEAD_CLEARANCE = 0.42f
 
 /** Geometry for one saved or generated level. The legacy MazeGeometry object remains the baseline. */
 class MazeWorldGeometry(
@@ -16,12 +19,18 @@ class MazeWorldGeometry(
     val entrance: MazeEntrance = layout.entrance
 
     private val cellsByGrid = cells.associateBy { it.col to it.row }
+    private val walkableBounds = cells.associateWith { cellRect(it).inset(HEAD_CLEARANCE) }
+    private val connectors = passages.map { it to connector(it) }
+    private val passageKeys = passages.associateWith(::mazePassageKey)
     private val connected = passages.flatMap { listOf(it.first to it.second, it.second to it.first) }.toSet()
     private var dynamicClosures: Set<String> = emptySet()
     private var openedCrossLayerEffects: Set<String> = emptySet()
     private var crossLayerEffectsConfigured: Boolean = false
-    internal var closedPassageKeys: Set<String> = emptySet()
+    internal var closedPassageKeys: Set<String> = layout.timePassages.filterValues { it != layer }.keys
         private set
+    private val timeWalls = closedPassageKeys.map { key -> passageCenter(passageByKey(key)) }
+
+    internal fun nearTimeWall(point: MazePoint): Boolean = timeWalls.any { distanceSquared(point, it) < 2.25f }
 
     private data class Rect(val minX: Float, val maxX: Float, val minZ: Float, val maxZ: Float) {
         fun contains(point: MazePoint) = point.x in minX..maxX && point.z in minZ..maxZ
@@ -61,7 +70,7 @@ class MazeWorldGeometry(
 
     private fun connector(passage: MazePassage): Rect {
         val (x, z) = passageCenter(passage)
-        val radius = MazeGeometry.PLAYER_RADIUS
+        val radius = HEAD_CLEARANCE
         return if (passageAlongX(passage)) {
             Rect(x - 1f + radius, x + 1f - radius, z - radius, z + radius)
         } else {
@@ -69,14 +78,29 @@ class MazeWorldGeometry(
         }
     }
 
+    private fun insideForecourt(point: MazePoint): Boolean {
+        val bounds = entrance.approachBounds
+        val door = entrance.doorway
+        val throughDoor = abs(point.x - door.x) <= ENTRANCE_HALF_WIDTH - HEAD_CLEARANCE
+        if (throughDoor && point.z in bounds.minZ..(door.z + HEAD_CLEARANCE)) return true
+        return point.x in (bounds.minX + HEAD_CLEARANCE)..(bounds.maxX - HEAD_CLEARANCE) &&
+            point.z in (door.z + HEAD_CLEARANCE)..(bounds.maxZ - HEAD_CLEARANCE)
+    }
+
     fun isWalkable(point: MazePoint, openEdges: Set<MazeEdge>): Boolean =
-        (entrance.approachBounds.contains(point) &&
-            (point.z >= entrance.doorway.z ||
-                abs(point.x - entrance.doorway.x) <= ENTRANCE_HALF_WIDTH - MazeGeometry.PLAYER_RADIUS)) ||
-            cells.any { cellRect(it).inset(MazeGeometry.PLAYER_RADIUS).contains(point) } ||
-            passages.any {
-                passageAllowed(it, openEdges, null) && connector(it).contains(point)
+        insideForecourt(point) || cellAt(point) != null ||
+            connectors.any { (passage, bounds) ->
+                bounds.contains(point) && passageAllowed(passage, openEdges, null)
             }
+
+    internal fun mappingCell(point: MazePoint, openEdges: Set<MazeEdge>): MazeCell? {
+        cellAt(point)?.let { return it }
+        val passage = connectors.firstOrNull { (candidate, bounds) ->
+            bounds.contains(point) && passageAllowed(candidate, openEdges, null)
+        }?.first ?: return null
+        return if (distanceSquared(point, passage.first.center) <= distanceSquared(point, passage.second.center))
+            passage.first else passage.second
+    }
 
     /** Inner faces of the low walls follow the approach bounds; the front returns meet the doorposts. */
     internal fun forecourtWalls(thickness: Float): List<MazeWallRun> {
@@ -138,10 +162,23 @@ class MazeWorldGeometry(
             abs(point.z - center.z) <= 0.92f && abs(point.x - center.x) <= 0.45f
         }
 
-    fun cellAt(point: MazePoint): MazeCell? =
-        cells.firstOrNull { cellRect(it).inset(MazeGeometry.PLAYER_RADIUS).contains(point) }
+    fun cellAt(point: MazePoint): MazeCell? {
+        if (!point.x.isFinite() || !point.z.isFinite()) return null
+        val grid = (point.x / 2f + 4f).roundToInt() to (-point.z / 2f).roundToInt()
+        return cellsByGrid[grid]?.takeIf { walkableBounds.getValue(it).contains(point) }
+    }
 
     fun roomAt(point: MazePoint): MazeNode? = cellAt(point)?.node
+
+    private fun cellsAt(point: MazePoint, openEdges: Set<MazeEdge>, blockedKey: String?) = buildSet {
+        cellAt(point)?.let(::add)
+        for ((passage, bounds) in connectors) {
+            if (bounds.contains(point) && passageAllowed(passage, openEdges, blockedKey)) {
+                add(passage.first)
+                add(passage.second)
+            }
+        }
+    }
 
     /** Runtime safety check for a remote wall change. A player can stand in a
      * cell or in the connector between two cells, so both are valid BFS starts.
@@ -151,18 +188,9 @@ class MazeWorldGeometry(
         target: MazeCell,
         openEdges: Set<MazeEdge>,
         blockedKey: String? = null,
+        planAcrossTime: Boolean = false,
     ): Boolean {
-        val starts = buildSet {
-            cells.filter { cellRect(it).inset(MazeGeometry.PLAYER_RADIUS).contains(point) }
-                .forEach(::add)
-            passages.filter { passage ->
-                connector(passage).contains(point) &&
-                    passageAllowed(passage, openEdges, blockedKey)
-            }.forEach { passage ->
-                add(passage.first)
-                add(passage.second)
-            }
-        }
+        val starts = cellsAt(point, openEdges, blockedKey)
         if (starts.isEmpty()) return false
         val reached = starts.toMutableSet()
         val queue = ArrayDeque<MazeCell>()
@@ -171,7 +199,8 @@ class MazeWorldGeometry(
             val current = queue.removeFirst()
             if (current == target) return true
             for (passage in passages) {
-                if (!passageAllowed(passage, openEdges, blockedKey)) continue
+                if (!passageAllowed(passage, openEdges, blockedKey) &&
+                    !(planAcrossTime && mazePassageKey(passage) in layout.timePassages)) continue
                 val next = when (current) {
                     passage.first -> passage.second
                     passage.second -> passage.first
@@ -189,22 +218,17 @@ class MazeWorldGeometry(
      * collision, so a replay cannot walk through a wall that the player could
      * not walk through. The route is not used by release gameplay.
      */
-    fun debugPath(start: MazePoint, target: MazePoint, openEdges: Set<MazeEdge>): List<MazePoint> {
+    fun debugPath(start: MazePoint, target: MazePoint, openEdges: Set<MazeEdge>,
+                  planAcrossTime: Boolean = false): List<MazePoint> {
         val targetCell = cellAt(target) ?: return emptyList()
-        val startCells = buildSet {
-            cells.filter { cellRect(it).inset(MazeGeometry.PLAYER_RADIUS).contains(start) }
-                .forEach(::add)
-            passages.filter { passage ->
-                connector(passage).contains(start) && passageAllowed(passage, openEdges, null)
-            }.forEach { passage ->
-                add(passage.first)
-                add(passage.second)
-            }
-        }
+        val startCells = cellsAt(start, openEdges, null)
         if (startCells.isEmpty()) {
             if (entrance.approachBounds.contains(start)) {
                 val doorwayCell = cells.minByOrNull { distanceSquared(it.center, entrance.doorway) }
-                if (doorwayCell != null) return listOf(entrance.doorway) + debugPath(doorwayCell.center, target, openEdges)
+                if (doorwayCell != null) {
+                    val remaining = debugPath(doorwayCell.center, target, openEdges, planAcrossTime)
+                    return if (remaining.isEmpty()) emptyList() else listOf(entrance.doorway) + remaining
+                }
             }
             return emptyList()
         }
@@ -218,7 +242,8 @@ class MazeWorldGeometry(
             val current = queue.removeFirst()
             if (current == targetCell) break
             for (passage in passages) {
-                if (!passageAllowed(passage, openEdges, null)) continue
+                if (!passageAllowed(passage, openEdges, null) &&
+                    !(planAcrossTime && mazePassageKey(passage) in layout.timePassages)) continue
                 val next = when (current) {
                     passage.first -> passage.second
                     passage.second -> passage.first
@@ -263,7 +288,7 @@ class MazeWorldGeometry(
         openEdges: Set<MazeEdge>,
         blockedKey: String?,
     ): Boolean {
-        val key = mazePassageKey(passage)
+        val key = passageKeys.getValue(passage)
         return key != blockedKey && (passage.gate == null || passage.gate in openEdges) &&
             key !in closedPassageKeys
     }

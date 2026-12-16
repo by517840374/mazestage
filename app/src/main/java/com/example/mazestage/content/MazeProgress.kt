@@ -21,6 +21,15 @@ internal data class MazeRunProgress(
     val routeCells: List<String>,
 )
 
+internal fun MazeSavedLevel.challengeReceipt(progress: MazeRunProgress): MazeCompletionReceipt {
+    require(progress.checkpoint.state == MazeState.T4)
+    return MazeCompletionReceipt(
+        receiptId = "challenge:$layoutHash", levelIndex = levelIndex,
+        layoutHash = layoutHash, layoutSnapshot = layoutSnapshot,
+        visitedCells = progress.visitedCells, routeCells = progress.routeCells, fragmentAward = 0,
+    )
+}
+
 /** The generated layout is stored as an opaque, versioned snapshot owned by the layout module. */
 data class MazeSavedLevel(
     val levelIndex: Int,
@@ -68,6 +77,22 @@ data class MazeProgressState(
     fun addProfile(profile: MazeUserProfile): MazeProgressState {
         require(profile.userId.isNotBlank() && profiles.none { it.userId == profile.userId })
         return copy(profiles = profiles + profile, activeUserId = profile.userId)
+    }
+
+    fun nextProfileName(): String {
+        val names = profiles.mapTo(mutableSetOf()) { it.displayName }
+        var number = 1
+        while ("用户 $number" in names) number++
+        return "用户 $number"
+    }
+
+    fun deleteProfile(userId: String): MazeProgressState {
+        require(profile(userId) != null) { "找不到要删除的档案" }
+        val remaining = profiles.filterNot { it.userId == userId }
+        return copy(
+            profiles = remaining,
+            activeUserId = if (activeUserId == userId) remaining.firstOrNull()?.userId else activeUserId,
+        )
     }
 
     fun selectProfile(userId: String): MazeProgressState {
@@ -142,6 +167,10 @@ data class MazeProgressState(
         val id = completionId(userId, level)
         current.receipts.firstOrNull { it.receiptId == id }?.let { return this to it }
         require(level.checkpoint.state == MazeState.T4) { "EXIT requires a stable T4 checkpoint" }
+        val bonus = if (level.generatorVersion >= 7) {
+            val layout = MazeLayoutCodec.decode(level.layoutSnapshot)
+            if (layout.collectedStars(level.visitedCells).size == 3) 1 else 0
+        } else 0
         val receipt = MazeCompletionReceipt(
             receiptId = id,
             levelIndex = level.levelIndex,
@@ -149,6 +178,7 @@ data class MazeProgressState(
             layoutSnapshot = level.layoutSnapshot,
             visitedCells = level.visitedCells,
             routeCells = level.routeCells,
+            fragmentAward = 1 + bonus,
         )
         return replaceProfile(current.copy(
             receipts = current.receipts + receipt,

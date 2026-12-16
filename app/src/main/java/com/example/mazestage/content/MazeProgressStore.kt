@@ -39,10 +39,22 @@ class MazeProgressStore(context: Context) {
 
     @Synchronized fun createProfile(displayName: String): MazeUserProfile {
         val before = load()
-        val name = displayName.trim().ifEmpty { "用户 ${before.profiles.size + 1}" }
+        val name = displayName.trim().ifEmpty { before.nextProfileName() }
         val profile = MazeUserProfile(UUID.randomUUID().toString(), name, random.nextLong())
         persist(before.addProfile(profile))
         return profile
+    }
+
+    @Synchronized fun deleteProfile(userId: String): MazeProgressState {
+        val before = load()
+        val after = before.deleteProfile(userId)
+        try {
+            persist(after)
+        } catch (failure: Exception) {
+            runCatching { persist(before) }.onFailure { failure.addSuppressed(it) }
+            throw failure
+        }
+        return after
     }
 
     @Synchronized fun selectProfile(userId: String): MazeUserProfile {

@@ -1,16 +1,8 @@
 package com.example.mazestage.content
 
-/**
- * A deterministic spatial variant of a saved maze. FUTURE gets an independent
- * topology and coordinate layout; stable room/ordinal ids provide the fallback
- * mapping when a particular cell does not exist in both variants.
- *
- * This is the Phase-B foundation.  Cross-layer causal mechanisms can build on
- * the stable ids without changing the persistence format of the NOW layout.
- */
 object MazeLayerVariant {
-    fun future(layout: MazeLayout): MazeLayout =
-        MazeGenerator.generateTopologyVariant(layout.seed)
+    fun future(layout: MazeLayout): MazeLayout = if (layout.sharedTimeline) layout
+        else MazeGenerator.generateTopologyVariant(layout.seed, layout.branching)
 }
 
 /** Stable ids are derived from logical room and ordinal, not from coordinates. */
@@ -36,10 +28,17 @@ object MazeLogicalCells {
     fun cellKey(cell: MazeCell): String = "${cell.col},${cell.row}"
 }
 
-/** Maps a player point between the two independent coordinate spaces. */
 object MazeLayerMapping {
-    fun point(from: MazeWorldGeometry, to: MazeWorldGeometry, point: MazePoint): MazePoint {
-        val sourceCell = from.cellAt(point)
+    fun destination(from: MazeWorldGeometry, to: MazeWorldGeometry, point: MazePoint,
+                    openEdges: Set<MazeEdge>): MazePoint? {
+        if (!from.isWalkable(point, openEdges)) return null
+        return point(from, to, point, openEdges).takeIf { to.isWalkable(it, openEdges) }
+    }
+
+    fun point(from: MazeWorldGeometry, to: MazeWorldGeometry, point: MazePoint,
+              openEdges: Set<MazeEdge> = emptySet()): MazePoint {
+        if (from.layout.sharedTimeline) return point
+        val sourceCell = from.mappingCell(point, openEdges)
         if (sourceCell == null) {
             return to.entrance.spawn
         }
@@ -47,8 +46,9 @@ object MazeLayerMapping {
         val targetCell = MazeLogicalCells.cellForId(to.layout, logicalId)
             ?: to.layout.safeCells[sourceCell.node]
             ?: return to.entrance.spawn
-        val offsetX = (point.x - sourceCell.center.x).coerceIn(-0.75f, 0.75f)
-        val offsetZ = (point.z - sourceCell.center.z).coerceIn(-0.75f, 0.75f)
+        val margin = 1f - HEAD_CLEARANCE - 0.02f
+        val offsetX = (point.x - sourceCell.center.x).coerceIn(-margin, margin)
+        val offsetZ = (point.z - sourceCell.center.z).coerceIn(-margin, margin)
         return MazePoint(targetCell.center.x + offsetX, targetCell.center.z + offsetZ)
     }
 }

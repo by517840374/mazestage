@@ -6,6 +6,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MazeWorldGeometryTest {
+    @Test fun headStaysBackFromForecourtWallsPostsAndClosedGates() {
+        val world = MazeWorldGeometry(MazeGenerator.baseline())
+        val entrance = world.entrance
+        val bounds = entrance.approachBounds
+        val spawn = entrance.spawn
+        val front = world.move(spawn, 0f, -9f, emptySet())
+        assertTrue(front.z >= entrance.doorway.z + HEAD_CLEARANCE)
+        assertTrue(world.move(spawn, 9f, 0f, emptySet()).x <= bounds.maxX - HEAD_CLEARANCE)
+        assertTrue(world.move(spawn, -9f, 0f, emptySet()).x >= bounds.minX + HEAD_CLEARANCE)
+        assertTrue(world.move(spawn, 0f, 9f, emptySet()).z <= bounds.maxZ - HEAD_CLEARANCE)
+        val threshold = world.move(entrance.doorway, 2f, 0f, emptySet())
+        assertTrue(threshold.x <= entrance.doorway.x + ENTRANCE_HALF_WIDTH - HEAD_CLEARANCE)
+        val gate = world.gatePassage(MazeEdge.S_H)
+        val stopped = world.move(gate.first.center, 0f, -4f, emptySet())
+        assertTrue(stopped.z >= world.passageCenter(gate).z + HEAD_CLEARANCE)
+    }
+
+    @Test fun openConnectorsMapIntoWalkableCellsRatherThanTheEntrance() {
+        val layout = MazeGenerator.generate(73L).copy(timePassages = emptyMap())
+        val now = MazeWorldGeometry(layout)
+        val future = MazeWorldGeometry(MazeLayerVariant.future(layout), MazeLayer.FUTURE)
+        val edges = MazeEdge.entries.toSet()
+        for (passage in layout.passages) {
+            val middle = now.passageCenter(passage)
+            val mapped = MazeLayerMapping.point(now, future, middle, edges)
+            assertTrue(future.isWalkable(mapped, edges))
+            assertTrue(future.cellAt(mapped) != null)
+            if (passage.gate != null) assertEquals(null, now.mappingCell(middle, emptySet()))
+        }
+    }
+
     @Test fun forecourtReturnsCloseOffTheFrontOutsideTheDoorInBothLayers() {
         for (seed in 1L..4L) {
             val now = MazeGenerator.generate(seed)
@@ -55,11 +86,17 @@ class MazeWorldGeometryTest {
         for (seed in 0L until 64L) {
             val world = MazeWorldGeometry(MazeGenerator.generate(seed))
             for (passage in world.passages) {
+                val layer = world.layout.timePassages[mazePassageKey(passage)]
+                val traversable = if (layer == MazeLayer.FUTURE) MazeWorldGeometry(world.layout, layer) else world
                 val gate = passage.gate
                 val open = if (gate == null) emptySet() else setOf(gate)
                 val from = passage.first.center
                 val to = passage.second.center
-                val crossed = world.move(from, to.x - from.x, to.z - from.z, open)
+                val crossed = traversable.move(from, to.x - from.x, to.z - from.z, open)
+                if (layer != null) {
+                    val other = MazeWorldGeometry(world.layout, layer.toggled())
+                    assertFalse(other.isWalkable(other.passageCenter(passage), open))
+                }
                 assertEquals("seed=$seed passage=$passage", to.x, crossed.x, 0.03f)
                 assertEquals("seed=$seed passage=$passage", to.z, crossed.z, 0.03f)
                 if (gate != null) {
@@ -113,7 +150,7 @@ class MazeWorldGeometryTest {
             )
             segments.forEach { (pair, state) ->
                 val target = world.triggerCenters.getValue(pair.second)
-                val route = world.debugPath(pair.first, target, MazeGraph.openEdges(state))
+                val route = world.debugPath(pair.first, target, MazeGraph.openEdges(state), planAcrossTime = true)
                 assertTrue("seed=$seed trigger=${pair.second} route=$route", route.isNotEmpty())
                 assertEquals(target, route.last())
             }

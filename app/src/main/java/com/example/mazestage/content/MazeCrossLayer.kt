@@ -71,6 +71,9 @@ object MazeCrossLayerPlan {
             links(layout).mapNotNull { link -> link.effectPassageKey?.let { it to link.effectId } }.toMap()
         } else emptyMap()
         val closedPassages = dynamicClosures.filterTo(mutableSetOf()) { ':' in it }
+        layout.timePassages.forEach { (passage, openIn) ->
+            if (layer != openIn) closedPassages += passage
+        }
         layout.reconfigurations.forEach { change ->
             val effect = effectsByPassage[change.closureKey]
             val closed = if (effect != null) effect !in openedEffects
@@ -93,9 +96,21 @@ object MazeDualLayerValidator {
     )
 
     fun validate(layout: MazeLayout): List<String> {
+        if (layout.sharedTimeline) {
+            val start = layout.safePoints.getValue(MazeNode.S)
+            val plate = layout.triggerCells.getValue(MazeTrigger.P1)
+            for (layer in MazeLayer.entries) {
+                if (MazeWorldGeometry(layout, layer).canReach(start, plate, emptySet())) {
+                    return listOf("First puzzle can be bypassed in $layer")
+                }
+            }
+        }
         val future = MazeLayerVariant.future(layout)
         val links = MazeCrossLayerPlan.links(layout)
-        val futureByLogical = future.cells.associateBy { MazeLogicalCells.id(future, it) }
+        val nowIds = MazeLogicalCells.ids(layout)
+        val futureIds = MazeLogicalCells.ids(future)
+        val nowByLogical = layout.cells.associateBy { nowIds.getValue(MazeLogicalCells.cellKey(it)) }
+        val futureByLogical = future.cells.associateBy { futureIds.getValue(MazeLogicalCells.cellKey(it)) }
         val starts = listOf(
             Node(
                 MazeLayer.NOW,
@@ -136,10 +151,10 @@ object MazeDualLayerValidator {
             }
 
             val transition = when {
-                current.layer == MazeLayer.NOW && current.state == MazeState.T0 &&
+                (layout.sharedTimeline || current.layer == MazeLayer.NOW) && current.state == MazeState.T0 &&
                     current.cell == layout.triggerCells.getValue(MazeTrigger.P1) ->
                     current.copy(state = MazeState.T1, links = current.links + "now_p1_future_h")
-                current.layer == MazeLayer.NOW && current.state == MazeState.T1 &&
+                (layout.sharedTimeline || current.layer == MazeLayer.NOW) && current.state == MazeState.T1 &&
                     current.cell == layout.triggerCells.getValue(MazeTrigger.K) ->
                     current.copy(state = MazeState.T2, links = current.links + "now_k_future_c")
                 current.state == MazeState.T2 && current.cell == layerLayout.triggerCells.getValue(MazeTrigger.P2) ->
@@ -152,12 +167,12 @@ object MazeDualLayerValidator {
             }
             if (transition != null) enqueue(transition, queue, visited)
 
-            val logical = MazeLogicalCells.id(layerLayout, current.cell)
-            val mapped = if (current.layer == MazeLayer.NOW) {
+            val ids = if (current.layer == MazeLayer.NOW) nowIds else futureIds
+            val logical = ids.getValue(MazeLogicalCells.cellKey(current.cell))
+            val mapped = if (layout.sharedTimeline) current.cell else if (current.layer == MazeLayer.NOW) {
                 futureByLogical[logical] ?: future.safeCells[current.cell.node]
             } else {
-                layout.cells.firstOrNull { MazeLogicalCells.id(layout, it) == logical }
-                    ?: layout.safeCells[current.cell.node]
+                nowByLogical[logical] ?: layout.safeCells[current.cell.node]
             }
             if (mapped != null) enqueue(current.copy(
                 layer = current.layer.toggled(),

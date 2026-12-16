@@ -7,6 +7,74 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class MazeProgressTest {
+    @Test fun challengeAvoidsSavedAndRecentMazesWithoutChangingTheCampaign() {
+        val (level, original) = generateLevel(MazeProgressState(), 42L, 1)
+        val campaign = MazeProgressState().addProfile(MazeUserProfile("player", "Player", 1L))
+            .saveCurrentLevel("player", level)
+        val (run, challenge) = generateLevel(campaign, 42L, 1)
+        assertNotEquals(original.mazeFingerprint, challenge.mazeFingerprint)
+        assertEquals(original.mazeFingerprint, original.copy(stars = emptyList()).mazeFingerprint)
+        assertNotEquals(original.fingerprint, original.copy(stars = emptyList()).fingerprint)
+        val next = generateLevel(campaign, 42L, 1, listOf(challenge.mazeFingerprint)).second
+        assertNotEquals(original.mazeFingerprint, next.mazeFingerprint)
+        assertNotEquals(challenge.mazeFingerprint, next.mazeFingerprint)
+        val stars = challenge.stars.map(MazeLogicalCells::cellKey)
+        val exit = MazeRunProgress(MazeCheckpoint(MazeState.T4, MazeNode.E), "exit", stars, stars)
+        assertEquals(0, run.challengeReceipt(exit).fragmentAward)
+        assertEquals(level, campaign.profile()?.currentLevel)
+        assertEquals(0, campaign.profile()?.fragments)
+        assertNull(campaign.pendingReceipt())
+    }
+
+    @Test fun starsPersistAcrossLayersAndOnlyAwardTheBonusOnce() {
+        val (level, layout) = generateLevel(MazeProgressState(), 71L, 1)
+        val campaign = MazeProgressState().addProfile(MazeUserProfile("player", "Player", 1L))
+            .saveCurrentLevel("player", level)
+        val stars = layout.stars.map(MazeLogicalCells::cellKey)
+        val first = listOf("NOW:${stars[0]}", "FUTURE:${stars[0]}", "FUTURE:${stars[1]}")
+        val saved = campaign.updateCheckpoint("player", level.checkpoint, level.safeCellId, first, first)
+        val resumed = requireNotNull(saved.profile()?.currentLevel)
+        val restored = MazeLayoutCodec.decode(resumed.layoutSnapshot)
+        assertEquals(2, restored.collectedStars(resumed.visitedCells).size)
+        val partial = MazeRunProgress(MazeCheckpoint(MazeState.T4, MazeNode.E), "exit", first, first)
+        assertEquals(1, saved.completeCurrent("player", partial).second.fragmentAward)
+        val all = resumed.visitedCells + "NOW:${stars[2]}"
+        val exit = partial.copy(visitedCells = all, routeCells = all)
+        val (finished, earned) = saved.completeCurrent("player", exit)
+        assertEquals(2, earned.fragmentAward)
+        assertEquals(2, finished.profile()?.fragments)
+        assertEquals(finished to earned, finished.completeCurrent("player", exit))
+    }
+
+    @Test fun deleteOnlyRemovesTheChosenIdAndItsRewards() {
+        val before = MazeProgressState()
+            .addProfile(MazeUserProfile("first", "同名", 1L))
+            .saveCurrentLevel("first", level(1, "finished", MazeState.T4))
+            .completeCurrent("first").first
+            .addProfile(MazeUserProfile("second", "同名", 2L, WalkPace.COMFORT))
+            .saveCurrentLevel("second", level(1, "other"))
+        val after = before.deleteProfile("first")
+        assertEquals("second", after.activeUserId)
+        assertEquals(before.profile("second"), after.profile())
+        assertEquals(setOf("other"), after.usedLayoutHashes())
+        assertNull(after.pendingReceipt("first"))
+        assertNull(after.profile("first"))
+        assertThrows(IllegalArgumentException::class.java) { after.deleteProfile("first") }
+    }
+
+    @Test fun deletingActiveProfileSelectsRemainingProfileAndLastDeletionClearsSelection() {
+        val remaining = MazeUserProfile("second", "用户 2", 2L)
+        val before = MazeProgressState().addProfile(remaining)
+            .addProfile(MazeUserProfile("first", "用户 1", 1L))
+        val after = before.deleteProfile("first")
+        assertEquals(remaining, after.profile())
+        assertEquals("用户 1", after.nextProfileName())
+        val empty = after.deleteProfile("second")
+        assertEquals(MazeProgressState(), empty)
+        assertEquals("用户 1", empty.nextProfileName())
+        assertNull(empty.pendingReceipt())
+    }
+
     @Test fun exitSavesTheLatestRouteAndAwardsOnlyOnce() {
         val user = MazeUserProfile("player", "Player", 21L)
         val before = MazeProgressState().addProfile(user).saveCurrentLevel(user.userId, level(1, "first"))

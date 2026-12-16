@@ -31,7 +31,11 @@ data class MazeLayout(
     val safeCells: Map<MazeNode, MazeCell>,
     val entrance: MazeEntrance,
     val reconfigurations: List<MazeReconfiguration> = emptyList(),
+    val branching: Boolean = false,
+    val timePassages: Map<String, MazeLayer> = emptyMap(),
+    val stars: List<MazeCell> = emptyList(),
 ) {
+    val sharedTimeline get() = timePassages.isNotEmpty()
     val triggerCenters: Map<MazeTrigger, MazePoint> get() = triggerCells.mapValues { it.value.center }
     val safePoints: Map<MazeNode, MazePoint> get() = safeCells.mapValues { it.value.center }
 
@@ -56,6 +60,25 @@ data class MazeLayout(
      * choice.
      */
     val visibleJunctions: Int get() = junctionCount
+    val lastingJunctions: Int get() {
+        val movable = reconfigurations.mapTo(mutableSetOf()) { it.closureKey }
+        val fixed = passages.filter { it.gate == null && mazePassageKey(it) !in movable }
+        return cells.count { cell -> fixed.count { it.first == cell || it.second == cell } >= 3 }
+    }
+
+    fun collectedStars(visits: Collection<String>): Set<String> {
+        val visited = visits.mapTo(mutableSetOf()) { MazeRouteCell.parse(it).gridId }
+        return stars.mapTo(mutableSetOf(), MazeLogicalCells::cellKey).apply { retainAll(visited) }
+    }
+
+    internal fun markedJunctions(visits: Collection<String>): Set<MazeCell> {
+        if (!sharedTimeline) return emptySet()
+        val visited = visits.mapTo(mutableSetOf()) { MazeRouteCell.parse(it).gridId }
+        return cells.filterTo(mutableSetOf()) { cell ->
+            MazeLogicalCells.cellKey(cell) in visited && cell !in triggerCells.values && isJunction(cell)
+        }
+    }
+
     val reconfigurationEvents: Int get() = reconfigurations.size
     val decisionBudget: Int get() = visibleJunctions + reconfigurationEvents * 3
 
@@ -106,6 +129,8 @@ data class MazeLayout(
     val fingerprint: String get() = digest(canonical(includeEntrance = true))
 
     private fun canonical(includeEntrance: Boolean): String = buildString {
+        if (includeEntrance && stars.isNotEmpty()) append(stars.joinToString(";", postfix = "|") { MazeLogicalCells.cellKey(it) })
+        if (includeEntrance && sharedTimeline) append(timePassages.toSortedMap().entries.joinToString(";") { "${it.key}=${it.value}" } + "|")
         append(cells.map { "${it.col},${it.row},${it.node.name}" }.sorted().joinToString(";"))
         append('|')
         append(passages.map { passage ->
@@ -130,11 +155,11 @@ data class MazeLayout(
             append(":${entrance.doorway.x},${entrance.doorway.z}")
             val bounds = entrance.approachBounds
             append(":${bounds.minX},${bounds.maxX},${bounds.minZ},${bounds.maxZ}")
+            append('|')
+            append(reconfigurations.joinToString(";") {
+                "${it.id}~${it.triggerCellId}~${it.closureKey}"
+            })
         }
-        append('|')
-        append(reconfigurations.joinToString(";") {
-            "${it.id}~${it.triggerCellId}~${it.closureKey}"
-        })
     }
 
     private fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
@@ -167,7 +192,14 @@ object MazeLayoutCodec {
         val reconfigurations = array(layout.reconfigurations.map {
             "${it.id}~${it.triggerCellId}~${it.closureKey}"
         })
-        return "{\"v\":1,\"seed\":${layout.seed},\"cells\":$cells,\"passages\":$passages," +
+        val timeline = if (layout.sharedTimeline) {
+            val passagesByTime = array(layout.timePassages.map { "${it.key}~${it.value}" })
+            "\"timePassages\":$passagesByTime,"
+        } else ""
+        val stars = if (layout.stars.isEmpty()) "" else
+            "\"stars\":${array(layout.stars.map(MazeLogicalCells::cellKey))},"
+        val variant = stars + timeline + if (layout.branching) "\"branching\":1," else ""
+        return "{\"v\":1,${variant}\"seed\":${layout.seed},\"cells\":$cells,\"passages\":$passages," +
             "\"triggers\":$triggers,\"safe\":$safe,\"entrance\":$entrance," +
             "\"reconfigurations\":$reconfigurations}"
     }
@@ -179,7 +211,8 @@ object MazeLayoutCodec {
         fun strings(key: String): List<String> {
             val body = Regex("\\\"$key\\\"\\s*:\\s*\\[(.*?)]", RegexOption.DOT_MATCHES_ALL)
                 .find(json)?.groupValues?.get(1) ?: error("Missing $key")
-            require(body.all { it.isLetterOrDigit() || it in "_.,\"-+ E\n\r\t" }) { "Bad $key" }
+            require(body.all { it.isLetterOrDigit() || it in "_.,\"-+ E\n\r\t" ||
+                (key == "timePassages" && it in ":~") }) { "Bad $key" }
             return Regex("\"([^\"]*)\"").findAll(body).map { it.groupValues[1] }.toList()
         }
         require(number("v") == 1L) { "Unsupported layout snapshot version" }
@@ -228,8 +261,16 @@ object MazeLayoutCodec {
                     MazeReconfiguration(fields[0], fields[1], fields[2])
                 }.toList()
             }.orEmpty()
+        val timePassages = if ("\"timePassages\"" in json) {
+            strings("timePassages").associate { it.substringBefore('~') to MazeLayer.valueOf(it.substringAfter('~')) }
+        } else emptyMap()
+        val stars = if ("\"stars\"" in json) strings("stars").map { id ->
+            byGrid.getValue(id.substringBefore(',').toInt() to id.substringAfter(',').toInt())
+        } else emptyList()
         return LayoutValidator.requireValid(
-            MazeLayout(number("seed"), cells, passages, triggers, safe, entrance, reconfigurations),
+            MazeLayout(number("seed"), cells, passages, triggers, safe, entrance, reconfigurations,
+                branching = "\"branching\"" in json && number("branching") == 1L, timePassages = timePassages,
+                stars = stars),
         )
     }
 }

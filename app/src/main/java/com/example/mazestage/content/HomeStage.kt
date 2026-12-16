@@ -3,6 +3,9 @@ package com.example.mazestage.content
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +15,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -27,14 +32,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.pico.spatial.core.ecs.AnchorComponent
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.anchor.AnchorTarget
+import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.tracking.DataProvider
 import com.pico.spatial.tracking.controller.ControllerActionData
 import com.pico.spatial.tracking.controller.ControllerTrackingProvider
+import com.pico.spatial.tracking.hand.HandJoint
+import com.pico.spatial.tracking.hand.HandPose
+import com.pico.spatial.tracking.hand.HandTrackingProvider
 import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.SpatialView
+import com.pico.spatial.ui.platform.LocalSpatialContainerStateManager
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import com.pico.spatial.ui.platform.containers.OpenStageResult
 import com.pico.spatial.ui.platform.containers.StageStyle
@@ -43,25 +58,37 @@ import com.example.mazestage.MAZE_MENU_WINDOW
 import com.example.mazestage.MAZE_PLAY_STAGE
 import com.example.mazestage.input.MazeCommand
 import com.example.mazestage.input.MazeDebugKeyboard
+import com.example.mazestage.input.MazeHandInput
+import com.example.mazestage.input.MazeStepInput
+import com.example.mazestage.platform.MazeControls
+import com.example.mazestage.platform.SpatialApplication
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.sqrt
 
 internal enum class MazeScreen(val needsStage: Boolean = false) {
-    PROFILES, HELP, ENTRY(true), PLAYING(true), RESULT(true), HUB(true), GALLERY, ERROR,
+    PROFILES, HELP, ENTRY, PLAYING(true), RESULT, MAP(true), HUB, FRAGMENTS(true), GALLERY, ERROR,
 }
 
 internal data class ActiveMaze(
-    val profileId: String,
+    val profileId: String?,
     val level: MazeSavedLevel,
     val layout: MazeLayout,
     val resumeAtSafePoint: Boolean = false,
-)
+) {
+    val challenge get() = profileId == null
+    val title get() = if (challenge) "随机挑战" else "第 ${level.levelIndex} 关"
+    val exitLabel get() = if (challenge) "结束挑战" else "保存并返回档案"
+}
 
 /** Navigation and the selected run are shared by the menu window and the Stage. */
 internal class MazeHomeState(context: Context) {
+    val controls = (context.applicationContext as SpatialApplication).controls
     val store = MazeProgressStore(context)
     private val initial = runCatching { store.snapshot() }
     var profiles by mutableStateOf(initial.getOrNull()?.profiles.orEmpty())
@@ -76,13 +103,22 @@ internal class MazeHomeState(context: Context) {
     var error by mutableStateOf(initial.exceptionOrNull()?.message ?: "")
     var active by mutableStateOf<ActiveMaze?>(null)
     var receipt by mutableStateOf<MazeCompletionReceipt?>(null)
+    var challengeRun by mutableStateOf<ActiveMaze?>(null)
+    private val recentChallenges = ArrayDeque<String>()
+    var routeStep by mutableStateOf(0)
     var selectedGalleryReceipt by mutableStateOf<MazeCompletionReceipt?>(null)
     var helpReturnScreen by mutableStateOf(MazeScreen.PROFILES)
 
-    fun refresh() {
-        val current = store.snapshot()
+    fun refresh(current: MazeProgressState = store.snapshot()) {
         profiles = current.profiles
         profile = current.profile()
+    }
+    suspend fun deleteProfile(userId: String) {
+        val saved = withContext(Dispatchers.IO) { store.deleteProfile(userId) }
+        refresh(saved)
+        active = null
+        receipt = null
+        selectedGalleryReceipt = null
     }
     fun fail(cause: Throwable) {
         error = cause.message ?: cause.javaClass.simpleName
@@ -93,36 +129,39 @@ internal class MazeHomeState(context: Context) {
         helpReturnScreen = from
         screen = MazeScreen.HELP
     }
-    fun openLevel(selected: MazeUserProfile) {
-        try {
-            val chosen = store.selectProfile(selected.userId)
-            val (level, layout) = loadOrCreateLevel(store, chosen)
-            refresh()
-            val completed = store.snapshot().profile(chosen.userId)?.receipts
-                ?.lastOrNull { it.levelIndex == level.levelIndex && it.layoutHash == level.layoutHash }
-            if (completed != null) {
-                receipt = completed
-                active = null
-                screen = MazeScreen.RESULT
-            } else {
-                active = ActiveMaze(chosen.userId, level, layout)
-                receipt = null
-                screen = MazeScreen.ENTRY
-            }
-        } catch (cause: Throwable) { fail(cause) }
+    suspend fun prepareChallenge() {
+        val prepared = withContext(Dispatchers.Default) {
+            val seed = java.security.SecureRandom().nextLong()
+            val (level, layout) = generateLevel(store.snapshot(), seed, 1, recentChallenges)
+            ActiveMaze(null, level, layout)
+        }
+        recentChallenges.addLast(prepared.layout.mazeFingerprint)
+        if (recentChallenges.size > 32) recentChallenges.removeFirst()
+        challengeRun = prepared
+        active = prepared
+        receipt = null
+        screen = MazeScreen.ENTRY
     }
-    fun nextLevel() {
-        try {
-            val currentReceipt = requireNotNull(receipt)
-            store.markReceiptViewed(requireNotNull(profile).userId, currentReceipt.receiptId)
-            val currentProfile = requireNotNull(store.activeProfile())
-            val oldLevel = requireNotNull(currentProfile.currentLevel)
-            val (next, layout) = createNewLevel(store, currentProfile, oldLevel.levelIndex + 1)
-            refresh()
-            receipt = null
-            active = ActiveMaze(currentProfile.userId, next, layout)
-            screen = MazeScreen.ENTRY
-        } catch (cause: Throwable) { fail(cause) }
+
+    suspend fun prepareLevel(selected: MazeUserProfile?, advance: MazeCompletionReceipt? = null) {
+        val prepared = withContext(Dispatchers.Default) {
+            val chosen = if (selected == null) store.createProfile("") else store.selectProfile(selected.userId)
+            val (level, layout) = if (advance == null) {
+                loadOrCreateLevel(store, chosen)
+            } else {
+                store.markReceiptViewed(chosen.userId, advance.receiptId)
+                createNewLevel(store, chosen, requireNotNull(chosen.currentLevel).levelIndex + 1)
+            }
+            ActiveMaze(chosen.userId, level, layout)
+        }
+        refresh()
+        challengeRun = null
+        receipt = profile?.receipts?.lastOrNull {
+            it.levelIndex == prepared.level.levelIndex && it.layoutHash == prepared.level.layoutHash
+        }
+        active = prepared.takeIf { receipt == null }
+        routeStep = receipt?.routeCells?.lastIndex?.coerceAtLeast(0) ?: 0
+        screen = if (receipt == null) MazeScreen.ENTRY else MazeScreen.RESULT
     }
 }
 
@@ -158,9 +197,85 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
         return@with
     }
 
+    LaunchedEffect(screen) { Log.i("MazeStage", "screen=$screen") }
+    val menuScope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(false) }
+    fun openLevel(selected: MazeUserProfile?, advance: MazeCompletionReceipt? = null, challenge: Boolean = false) {
+        if (loading) return
+        loading = true
+        menuScope.launch {
+            try {
+                if (challenge) prepareChallenge() else prepareLevel(selected, advance)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (cause: Exception) {
+                fail(cause)
+            } finally {
+                loading = false
+            }
+        }
+    }
+    if (loading) {
+        CenteredMenu("正在准备迷宫…") { Text("正在检查两层路线，请稍候。") }
+        return@with
+    }
+    var settingsOpen by remember(screen) { mutableStateOf(false) }
+    if (settingsOpen) {
+        CenteredMenu("控制设置") {
+            ControlSettings(controls)
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = { settingsOpen = false }) { Text("完成 · 返回") }
+        }
+        return@with
+    }
     when (screen) {
         MazeScreen.PROFILES -> CenteredMenu("迷宫档案") {
-            Text("选择自己的档案；老用户会继续上次的地图与机关状态。")
+            var pendingDeleteId by remember { mutableStateOf<String?>(null) }
+            var deleting by remember { mutableStateOf(false) }
+            var notice by remember { mutableStateOf("") }
+            val target = profiles.firstOrNull { it.userId == pendingDeleteId }
+            if (target != null) {
+                Text("删除「${target.displayName}」的存档？", style = PicoTheme.typography.headlineMedium)
+                Spacer(Modifier.height(12.dp))
+                Text("已完成 ${target.completedCount} 关 · 记忆碎片 ${target.fragments} 枚")
+                target.currentLevel?.let { Text("当前地图 · 第 ${it.levelIndex} 关") }
+                Spacer(Modifier.height(12.dp))
+                Text("将永久删除这个档案的地图、关卡进度、路线、图鉴和记忆碎片。")
+                Text("删除后无法恢复，其他档案会保留。")
+                Spacer(Modifier.height(24.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                    Button(enabled = !deleting, onClick = { pendingDeleteId = null }) { Text("取消") }
+                    Button(enabled = !deleting, onClick = {
+                        if (!deleting && pendingDeleteId == target.userId) {
+                            deleting = true
+                            menuScope.launch {
+                                try {
+                                    deleteProfile(target.userId)
+                                    notice = "已删除「${target.displayName}」的存档"
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (failure: Exception) {
+                                    Log.e("MazeStage", "Failed to delete profile", failure)
+                                    notice = "删除失败，请重新打开档案页后重试。"
+                                } finally {
+                                    pendingDeleteId = null
+                                    deleting = false
+                                }
+                            }
+                        }
+                    }) { Text(if (deleting) "正在删除…" else "确认删除") }
+                }
+                return@CenteredMenu
+            }
+            if (notice.isNotEmpty()) Text(notice)
+            ControlRow(controls) { settingsOpen = true }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Button(onClick = { openLevel(null, challenge = true) }) { Text("随机挑战 · 每局新图") }
+                Button(onClick = { openLevel(null) }) { Text("新用户 · 创建独立迷宫") }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("随机挑战不存档。选择已有档案续玩原图，通关后换新图。")
             Spacer(Modifier.height(18.dp))
             LazyColumn(
                 modifier = Modifier.weight(1f, fill = false),
@@ -168,49 +283,90 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(profiles, key = { it.userId }) { user ->
-                    Button(onClick = { openLevel(user) }) {
-                        Text("${user.displayName} · 已完成 ${user.completedCount} 关")
+                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Button(onClick = { openLevel(user) }) {
+                            val current = user.currentLevel
+                            val action = when {
+                                current == null -> "开始探索"
+                                user.receipts.lastOrNull()?.levelIndex == current.levelIndex -> "已通关 · 查看结算"
+                                else -> "继续第 ${current.levelIndex} 关 · ${current.layoutHash.take(6).uppercase()}"
+                            }
+                            Text("${user.displayName} · $action")
+                        }
+                        Button(onClick = {
+                            notice = ""
+                            pendingDeleteId = user.userId
+                        }) { Text("删除存档") }
                     }
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Button(onClick = {
-                try {
-                    val created = store.createProfile("")
-                    refresh()
-                    openLevel(created)
-                } catch (cause: Throwable) { fail(cause) }
-            }) { Text("新用户 · 创建独立迷宫") }
-            if (profile != null) {
-                Spacer(Modifier.height(10.dp))
-                Button(onClick = { screen = MazeScreen.HUB }) { Text("查看记忆中枢") }
-            }
-            Spacer(Modifier.height(10.dp))
-            Button(onClick = { openHelp(MazeScreen.PROFILES) }) { Text("使用说明") }
-        }
-        MazeScreen.HELP -> CenteredMenu("使用说明") {
-            MazeHelpContent()
-            Spacer(Modifier.height(10.dp))
-            if (helpReturnScreen == MazeScreen.PROFILES) {
-                Button(onClick = { screen = MazeScreen.PROFILES }) { Text("开始探索") }
-                Spacer(Modifier.height(8.dp))
-            }
-            Button(onClick = { screen = helpReturnScreen }) {
-                Text(if (helpReturnScreen == MazeScreen.PROFILES) "返回档案" else "返回当前页面")
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (profile != null) Button(onClick = { screen = MazeScreen.HUB }) { Text("查看记忆中枢") }
+                Button(onClick = { openHelp(MazeScreen.PROFILES) }) { Text(HELP_TITLE) }
             }
         }
-        MazeScreen.ENTRY, MazeScreen.PLAYING -> {
+        MazeScreen.HELP -> MazeHelp(
+            returnLabel = when {
+                helpReturnScreen != MazeScreen.PROFILES -> "返回当前页面"
+                profiles.isEmpty() -> "开始探索"
+                else -> "返回档案"
+            },
+            onSettings = { settingsOpen = true },
+            onReturn = { screen = helpReturnScreen },
+        )
+        MazeScreen.ENTRY -> {
+            val current = active ?: return@with
+            val level = current.level
+            val layout = current.layout
+            CenteredMenu("${current.title} · 地图 ${level.layoutHash.take(6).uppercase()}") {
+                ControlRow(controls) { settingsOpen = true }
+                Spacer(Modifier.height(16.dp))
+                Text(if (controls.handsEnabled) "进场先张开左手，再用拇指捏住食指前进，松开停步。"
+                    else "想徒手玩？先点「开启手势」并允许追踪。也可用左摇杆或「前进一步」。")
+                Text("右手捏住食指左右移动转向，捏中指切层。")
+                Spacer(Modifier.height(20.dp))
+                val side = if (layout.entrance.side == EntranceSide.LEFT) "左" else "右"
+                Text("${mazeLayerLabel(level.checkpoint.layer)} · 石门在${side}前方 · 沿地面引导线进入")
+                if (layout.sharedTimeline) {
+                    Text("时空迷宫 · ${layout.cells.size} 格 · ${layout.junctionCount} 个路口 · 同一地点切换时间")
+                    Text("蓝色条纹墙 → 切未来　橙色条纹墙 → 切现在")
+                    if (layout.stars.isNotEmpty()) {
+                        Text(if (current.challenge) "支路藏着 3 颗紫星 · 本局不存档，不影响主线"
+                            else "支路藏着 3 颗紫星 · 集齐再通关额外获得 1 枚记忆碎片")
+                    }
+                } else {
+                    Text("经典迷宫 · 保留原地图。新建档案或进入下一关体验时空迷宫。")
+                }
+                Spacer(Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(enabled = !controls.requesting, onClick = { screen = MazeScreen.PLAYING }) {
+                        Text("从入口进入")
+                    }
+                    if (current.challenge) {
+                        Button(onClick = { openLevel(null, challenge = true) }) { Text("换一张图") }
+                    }
+                    if (level.visitedCells.isNotEmpty() || level.checkpoint.state != MazeState.T0) {
+                        Button(enabled = !controls.requesting, onClick = {
+                            active = current.copy(resumeAtSafePoint = true)
+                            screen = MazeScreen.PLAYING
+                        }) { Text("继续上次安全位置") }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = { openHelp(MazeScreen.ENTRY) }) { Text(HELP_TITLE) }
+                    Button(onClick = { active = null; screen = MazeScreen.PROFILES }) { Text("返回档案") }
+                }
+            }
+        }
+        MazeScreen.PLAYING -> {
             val current = active
             if (current != null) {
                 MazeRuntime(
                     active = current,
                     store = store,
-                    playing = screen == MazeScreen.PLAYING,
-                    onEnter = { screen = MazeScreen.PLAYING },
-                    onResume = {
-                        active = current.copy(resumeAtSafePoint = true)
-                        screen = MazeScreen.PLAYING
-                    },
+                    controls = controls,
                     onLeave = {
                         active = null
                         refresh()
@@ -218,6 +374,7 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
                     },
                     onCompleted = { earned ->
                         receipt = earned
+                        routeStep = earned.routeCells.lastIndex.coerceAtLeast(0)
                         active = null
                         refresh()
                         screen = MazeScreen.RESULT
@@ -226,13 +383,11 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
                 )
             }
         }
-        MazeScreen.RESULT -> {
+        MazeScreen.RESULT, MazeScreen.MAP -> {
             val earned = receipt
             val currentProfile = profile
-            if (earned != null && currentProfile != null) {
-                var routeStep by remember(earned.receiptId) {
-                    mutableStateOf(earned.routeCells.lastIndex.coerceAtLeast(0))
-                }
+            val challenge = challengeRun
+            if (earned != null && (currentProfile != null || challenge != null)) {
                 val nowLayout = remember(earned.receiptId) {
                     runCatching {
                         if (earned.layoutSnapshot.isBlank()) MazeGenerator.baseline()
@@ -243,61 +398,84 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
                 val routeLayer = currentRouteCell?.layer ?: MazeLayer.NOW
                 val futureLayout by remember(nowLayout) { lazy { nowLayout?.let(MazeLayerVariant::future) } }
                 val resultLayout = if (routeLayer == MazeLayer.FUTURE) futureLayout else nowLayout
-                Box(Modifier.fillMaxSize()) {
-                    if (resultLayout != null) MazeResultBackdrop(resultLayout, earned, routeLayer, routeStep)
-                    CenteredMenu("迷宫已解开") {
-                    Text("${currentProfile.displayName} · 第 ${earned.levelIndex} 关")
-                    Text("通关印章 ${earned.layoutHash.take(8).uppercase()}  ·  记忆碎片 +${earned.fragmentAward}")
-                    if (resultLayout != null) {
-                        val visited = remember(earned.receiptId, routeLayer) {
-                            earned.visitedCells.mapNotNull { MazeRouteCell.parse(it).gridIdIn(routeLayer) }.toSet()
+                if (screen == MazeScreen.MAP) {
+                    if (resultLayout == null) {
+                        LaunchedEffect(Unit) { screen = MazeScreen.RESULT }
+                    } else {
+                        MazeResultBackdrop(resultLayout, earned, routeLayer, routeStep) { screen = MazeScreen.RESULT }
+                    }
+                } else {
+                    CenteredMenu(if (challenge != null) "随机挑战完成" else "第 ${earned.levelIndex} 关已通关") {
+                        val code = earned.layoutHash.take(6).uppercase()
+                        if (challenge != null) Text("地图 $code · 仅本局有效，主线档案未变更")
+                        else Text("${currentProfile?.displayName} · 通关印章 $code · 记忆碎片 +${earned.fragmentAward}")
+                        if (nowLayout != null && nowLayout.stars.isNotEmpty()) {
+                            val collected = remember(earned) { nowLayout.collectedStars(earned.visitedCells).size }
+                            val explored = remember(earned) { earned.visitedCells.map { MazeRouteCell.parse(it).gridId }.distinct().size }
+                            val rank = if (collected == 3) "星辉探险家" else "时空旅人"
+                            Text("$rank · 紫星 $collected/3 · 两层合计探索 $explored/${nowLayout.cells.size} 格")
                         }
-                        Text("${mazeLayerLabel(routeLayer)}已探索 ${visited.size}/${resultLayout.cells.size} 格")
-                        Text("有效路线判断 ${resultLayout.decisionBudget} · 最短解 ${resultLayout.minimumSolutionSteps} 步")
-                        Text("静态路口 ${resultLayout.visibleJunctions} · 远程重组 ${resultLayout.reconfigurationEvents} 次")
-                        Text(mazeMapPreview(resultLayout, earned, routeLayer, routeStep))
-                        if (currentRouteCell != null) {
-                            Text("路线回顾 ${routeStep + 1}/${earned.routeCells.size} · ${mazeLayerLabel(routeLayer)} ${currentRouteCell.gridId}")
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { routeStep = (routeStep - 1).coerceAtLeast(0) }) {
-                                    Text("上一步")
-                                }
+                        Spacer(Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (challenge != null) {
+                                Button(onClick = { openLevel(null, challenge = true) }) { Text("再开新图") }
                                 Button(onClick = {
-                                    routeStep = (routeStep + 1).coerceAtMost(earned.routeCells.lastIndex)
-                                }) { Text("下一步") }
+                                    active = challenge
+                                    receipt = null
+                                    screen = MazeScreen.ENTRY
+                                }) { Text("重玩本图") }
+                            } else Button(onClick = { openLevel(currentProfile, earned) }) { Text("进入下一关") }
+                            Button(onClick = { screen = MazeScreen.PROFILES }) { Text("返回档案") }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (challenge == null && currentProfile != null) Button(onClick = {
+                                try {
+                                    store.markReceiptViewed(currentProfile.userId, earned.receiptId)
+                                    refresh()
+                                    screen = MazeScreen.HUB
+                                } catch (cause: Throwable) { fail(cause) }
+                            }) { Text("记忆中枢") }
+                            Button(onClick = { openHelp(MazeScreen.RESULT) }) { Text(HELP_TITLE) }
+                        }
+                        if (resultLayout != null) {
+                            Spacer(Modifier.height(14.dp))
+                            val visited = remember(earned.receiptId, routeLayer) {
+                                earned.visitedCells.mapNotNull { MazeRouteCell.parse(it).gridIdIn(routeLayer) }.toSet()
+                            }
+                            Text("路线回顾 · ${mazeLayerLabel(routeLayer)}已探索 ${visited.size}/${resultLayout.cells.size} 格 · 已结束游玩")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Button(enabled = routeStep > 0, onClick = { routeStep-- }) { Text("上一步") }
+                                Text("${if (earned.routeCells.isEmpty()) 0 else routeStep + 1}/${earned.routeCells.size}")
+                                Button(enabled = routeStep < earned.routeCells.lastIndex, onClick = { routeStep++ }) { Text("下一步") }
+                                Button(onClick = { screen = MazeScreen.MAP }) { Text("查看空间全图") }
+                            }
+                            LazyColumn(Modifier.weight(1f, fill = false)) {
+                                item { Text(mazeMapPreview(resultLayout, earned, routeLayer, routeStep)) }
                             }
                         }
-                    }
-                    Button(onClick = ::nextLevel) { Text("进入下一关") }
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = {
-                        try {
-                            store.markReceiptViewed(currentProfile.userId, earned.receiptId)
-                            refresh()
-                            screen = MazeScreen.HUB
-                        } catch (cause: Throwable) { fail(cause) }
-                    }) { Text("返回记忆中枢") }
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = { screen = MazeScreen.PROFILES }) { Text("稍后继续") }
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = { openHelp(MazeScreen.RESULT) }) { Text("查看使用说明") }
                     }
                 }
             }
         }
-        MazeScreen.HUB -> Box(Modifier.fillMaxSize()) {
+        MazeScreen.FRAGMENTS -> {
             val current = profile
-            if (current != null) MazeHubBackdrop(current.userId, current.completedCount)
+            if (current != null) {
+                MazeHubBackdrop(current.userId, current.completedCount) { screen = MazeScreen.HUB }
+            }
+        }
+        MazeScreen.HUB -> {
+            val current = profile
             CenteredMenu("记忆中枢") {
               if (current != null) {
                 Text("${current.displayName} · 完成 ${current.completedCount} 关 · 记忆碎片 ${current.fragments}")
                 Text(hubProgress(current.completedCount))
+                Button(onClick = { screen = MazeScreen.FRAGMENTS }) { Text("查看空间碎片") }
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = {
                     val latest = current.receipts.lastOrNull()
                     if (latest != null && current.currentLevel?.levelIndex == latest.levelIndex) {
-                        receipt = latest
-                        nextLevel()
+                        openLevel(current, latest)
                     } else openLevel(current)
                 }) { Text(if (current.receipts.lastOrNull()?.levelIndex == current.currentLevel?.levelIndex) "进入下一关" else "继续当前关") }
                 Spacer(Modifier.height(8.dp))
@@ -307,48 +485,53 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
                 }) { Text("查看迷宫图鉴") }
               }
               Spacer(Modifier.height(8.dp))
-              Button(onClick = { openHelp(MazeScreen.HUB) }) { Text("使用说明") }
+              Button(onClick = { openHelp(MazeScreen.HUB) }) { Text(HELP_TITLE) }
               Spacer(Modifier.height(8.dp))
               Button(onClick = { screen = MazeScreen.PROFILES }) { Text("返回档案") }
             }
         }
         MazeScreen.GALLERY -> CenteredMenu("迷宫图鉴") {
             val current = profile
-            current?.receipts?.asReversed()?.take(20)?.forEach { item ->
-                Button(onClick = { selectedGalleryReceipt = item }) {
-                    Text("第 ${item.levelIndex} 关 · ${item.layoutHash.take(8).uppercase()}")
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = { screen = MazeScreen.HUB }) { Text("返回中枢") }
+                Button(onClick = { screen = MazeScreen.PROFILES }) { Text("返回档案") }
+                Button(onClick = { openHelp(MazeScreen.GALLERY) }) { Text(HELP_TITLE) }
             }
-            val item = selectedGalleryReceipt
-            if (item != null) {
-                val nowLayout = remember(item.receiptId) {
-                    runCatching {
-                        if (item.layoutSnapshot.isBlank()) MazeGenerator.baseline()
-                        else MazeLayoutCodec.decode(item.layoutSnapshot)
-                    }.getOrNull()
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                current?.receipts?.asReversed()?.take(20)?.forEach { item ->
+                    Button(onClick = { selectedGalleryReceipt = item }) {
+                        Text("第 ${item.levelIndex} 关 · ${item.layoutHash.take(8).uppercase()}")
+                    }
                 }
-                val layers = remember(item.receiptId) {
-                    item.routeCells.map { MazeRouteCell.parse(it).layer }.distinct()
-                }
-                var galleryLayer by remember(item.receiptId) {
-                    mutableStateOf(item.routeCells.lastOrNull()?.let(MazeRouteCell::parse)?.layer ?: MazeLayer.NOW)
-                }
-                val futureLayout by remember(nowLayout) { lazy { nowLayout?.let(MazeLayerVariant::future) } }
-                if (layers.size > 1) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        layers.forEach { layer ->
-                            Button(enabled = layer != galleryLayer, onClick = { galleryLayer = layer }) {
-                                Text(mazeLayerLabel(layer))
+                val item = selectedGalleryReceipt
+                if (item != null) {
+                    val nowLayout = remember(item.receiptId) {
+                        runCatching {
+                            if (item.layoutSnapshot.isBlank()) MazeGenerator.baseline()
+                            else MazeLayoutCodec.decode(item.layoutSnapshot)
+                        }.getOrNull()
+                    }
+                    val layers = remember(item.receiptId) {
+                        item.routeCells.map { MazeRouteCell.parse(it).layer }.distinct()
+                    }
+                    var galleryLayer by remember(item.receiptId) {
+                        mutableStateOf(item.routeCells.lastOrNull()?.let(MazeRouteCell::parse)?.layer ?: MazeLayer.NOW)
+                    }
+                    val futureLayout by remember(nowLayout) { lazy { nowLayout?.let(MazeLayerVariant::future) } }
+                    if (layers.size > 1) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            layers.forEach { layer ->
+                                Button(enabled = layer != galleryLayer, onClick = { galleryLayer = layer }) {
+                                    Text(mazeLayerLabel(layer))
+                                }
                             }
                         }
                     }
+                    val map = if (galleryLayer == MazeLayer.FUTURE) futureLayout else nowLayout
+                    if (map != null) Text(mazeMapPreview(map, item, galleryLayer))
                 }
-                val map = if (galleryLayer == MazeLayer.FUTURE) futureLayout else nowLayout
-                if (map != null) Text(mazeMapPreview(map, item, galleryLayer))
             }
-            Spacer(Modifier.height(8.dp))
-            Button(onClick = { openHelp(MazeScreen.GALLERY) }) { Text("使用说明") }
-            Button(onClick = { screen = MazeScreen.HUB }) { Text("返回中枢") }
         }
         MazeScreen.ERROR -> CenteredMenu("迷宫暂时无法载入") {
             Text(error)
@@ -374,33 +557,42 @@ private fun loadOrCreateLevel(store: MazeProgressStore, profile: MazeUserProfile
 private fun createNewLevel(
     store: MazeProgressStore, profile: MazeUserProfile, levelIndex: Int,
 ): Pair<MazeSavedLevel, MazeLayout> {
-    val occupied = store.usedLayoutHashes()
-    val occupiedInternal = store.snapshot().profiles.flatMap { saved ->
+    val base = profile.userSeed xor (levelIndex.toLong() * -7046029254386353131L)
+    val prepared = generateLevel(store.snapshot(), base, levelIndex)
+    store.saveCurrentLevel(profile.userId, prepared.first)
+    return prepared
+}
+
+internal fun generateLevel(
+    state: MazeProgressState, base: Long, levelIndex: Int, excluded: Collection<String> = emptySet(),
+): Pair<MazeSavedLevel, MazeLayout> {
+    val occupied = state.usedLayoutHashes()
+    val occupiedInternal = state.profiles.flatMap { saved ->
         listOfNotNull(saved.currentLevel?.layoutSnapshot) + saved.receipts.map { it.layoutSnapshot }
     }.filter { it.isNotBlank() }.distinct().map { snapshot ->
         MazeLayoutCodec.decode(snapshot).mazeFingerprint
     }.toSet()
-    val base = profile.userSeed xor (levelIndex.toLong() * -7046029254386353131L)
     for (attempt in 0 until 96) {
         val seed = base + attempt * 7919L
         val layout = runCatching { MazeGenerator.generate(seed) }.getOrNull() ?: continue
-        if (layout.fingerprint in occupied || layout.mazeFingerprint in occupiedInternal) continue
+        val fingerprint = layout.mazeFingerprint
+        if (layout.fingerprint in occupied || fingerprint in occupiedInternal || fingerprint in excluded) continue
         val level = MazeSavedLevel(
             levelIndex = levelIndex,
             seed = seed,
-            generatorVersion = 4,
+            generatorVersion = 7,
             layoutHash = layout.fingerprint,
             layoutSnapshot = MazeLayoutCodec.encode(layout),
             checkpoint = MazeCheckpoint(MazeState.T0, MazeNode.S),
             safeCellId = "entrance",
         )
-        store.saveCurrentLevel(profile.userId, level)
         return level to layout
     }
     error("未能生成一张不重复且可通关的新迷宫，请重试")
 }
 
 private fun savedSafePoint(layout: MazeLayout, level: MazeSavedLevel): MazePoint {
+    if (layout.sharedTimeline && level.safeCellId == "entrance") return layout.entrance.spawn
     if (level.safeCellId.startsWith("logical:")) {
         val logicalId = level.safeCellId.removePrefix("logical:")
         MazeLogicalCells.cellForId(layout, logicalId)?.let { return it.center }
@@ -415,7 +607,8 @@ private fun savedSafePoint(layout: MazeLayout, level: MazeSavedLevel): MazePoint
 }
 
 @Composable
-private fun MazeResultBackdrop(layout: MazeLayout, receipt: MazeCompletionReceipt, layer: MazeLayer, step: Int) {
+private fun MazeResultBackdrop(layout: MazeLayout, receipt: MazeCompletionReceipt, layer: MazeLayer, step: Int,
+                               onReturn: () -> Unit) {
     val map = remember(receipt.receiptId, layer) { MazeResultScene.create(layout, receipt, layer) }
     val hmd = remember(map) { HMDTrackingProvider() }
     LaunchedEffect(map, step) { map.showRouteStep(step) }
@@ -431,15 +624,11 @@ private fun MazeResultBackdrop(layout: MazeLayout, receipt: MazeCompletionReceip
             map.anchorAt(data.hmdPose.position, data.hmdPose.rotation)
         }
     }
-    key(map) {
-        SpatialView(modifier = Modifier.fillMaxSize(), initial = { content, _ ->
-            content.addEntity(map.root)
-        })
-    }
+    SpatialPreview(map.root, "路线回顾 · 返回结算", onReturn)
 }
 
 @Composable
-private fun MazeHubBackdrop(userId: String, completedCount: Int) {
+private fun MazeHubBackdrop(userId: String, completedCount: Int, onReturn: () -> Unit) {
     val hub = remember(userId) { MazeHubScene.create() }
     val hmd = remember(hub) { HMDTrackingProvider() }
     LaunchedEffect(hub, completedCount) { hub.showProgress(completedCount) }
@@ -455,23 +644,53 @@ private fun MazeHubBackdrop(userId: String, completedCount: Int) {
             hub.anchorAt(data.hmdPose.position, data.hmdPose.rotation)
         }
     }
-    SpatialView(modifier = Modifier.fillMaxSize(), initial = { content, _ ->
-        content.addEntity(hub.root)
-    })
+    SpatialPreview(hub.root, "返回记忆中枢", onReturn)
+}
+
+@Composable
+private fun SpatialPreview(root: Entity, label: String, onReturn: () -> Unit) {
+    val anchor = remember(root) {
+        Entity().apply {
+            components.set(AnchorComponent(AnchorTarget.createCameraTarget()).apply {
+                positionOffset = Vector3(0f, -0.28f, -1f)
+            })
+        }
+    }
+    DisposableEffect(anchor) { onDispose { anchor.destroy(true) } }
+    key(root) {
+        SpatialView(modifier = Modifier.fillMaxSize(), attachments = {
+            AttachmentPanel("preview-back") {
+                PicoTheme { Button(onClick = onReturn) { Text(label) } }
+            }
+        }, initial = { content, attachments ->
+            content.addEntity(root)
+            content.addEntity(anchor)
+            attachments.entity("preview-back")?.let { anchor.addChild(it) }
+        })
+    }
+}
+
+private fun HandPose.thumbGap(finger: HandJoint.Index): Float? {
+    if (handJoints.size < 26) return null
+    val thumb = this[HandJoint.Index.THUMB_TIP].position
+    val tip = this[finger].position
+    val dx = thumb.x - tip.x
+    val dy = thumb.y - tip.y
+    val dz = thumb.z - tip.z
+    return sqrt(dx * dx + dy * dy + dz * dz).takeIf { it.isFinite() && it > 0f }
 }
 
 @Composable
 private fun MazeRuntime(
     active: ActiveMaze,
     store: MazeProgressStore,
-    playing: Boolean,
-    onEnter: () -> Unit,
-    onResume: () -> Unit,
+    controls: MazeControls,
     onLeave: () -> Unit,
     onCompleted: (MazeCompletionReceipt) -> Unit,
     onError: (Throwable) -> Unit,
 ) {
     val runtimeScope = rememberCoroutineScope()
+    var finished by remember(active) { mutableStateOf(false) }
     val geometry = remember(active.layout) { MazeWorldGeometry(active.layout) }
     val futureLayout = remember(active.layout) { MazeLayerVariant.future(active.layout) }
     val futureGeometry = remember(futureLayout) { MazeWorldGeometry(futureLayout, MazeLayer.FUTURE) }
@@ -498,23 +717,29 @@ private fun MazeRuntime(
             initialLinkStates = active.level.checkpoint.linkStates,
             initialDiscoveredHints = active.level.checkpoint.discoveredHints,
             initialOpenedLayerEffects = active.level.checkpoint.openedLayerEffects,
-            saveProgress = { progress ->
+            saveProgress = save@{ progress ->
+                val userId = active.profileId ?: return@save
                 runCatching {
-                    store.updateCheckpoint(active.profileId, progress.checkpoint, progress.safeCellId,
+                    store.updateCheckpoint(userId, progress.checkpoint, progress.safeCellId,
                         progress.visitedCells, progress.routeCells)
                 }.onFailure(onError)
             },
             onCompleted = { progress ->
-                runCatching { store.completeCurrent(active.profileId, progress) }
+                runCatching {
+                    active.profileId?.let { store.completeCurrent(it, progress) } ?: active.level.challengeReceipt(progress)
+                }
                     .onSuccess { earned ->
+                        finished = true
                         runtimeScope.launch {
                             delay(COMPLETION_REVEAL_MS)
                             onCompleted(earned)
                         }
                     }.onFailure(onError)
             },
-            initialPace = store.snapshot().profile(active.profileId)?.walkPace ?: WalkPace.STANDARD,
-            savePace = { pace -> runCatching { store.updatePace(active.profileId, pace) }.onFailure(onError) },
+            initialPace = active.profileId?.let { store.snapshot().profile(it)?.walkPace } ?: WalkPace.STANDARD,
+            savePace = { pace -> active.profileId?.let { userId ->
+                runCatching { store.updatePace(userId, pace) }.onFailure(onError)
+            } },
             futureGeometry = futureGeometry,
             enableCrossLayerEffects = active.level.generatorVersion >= 4,
         )
@@ -524,26 +749,108 @@ private fun MazeRuntime(
     val controllerActions = remember(session) { AtomicReference<ControllerActionData?>(null) }
     var runtimeState by remember(session) { mutableStateOf(session.model.state) }
     var runtimeLayer by remember(session) { mutableStateOf(session.activeLayer) }
-    var runtimeLinkCount by remember(session) { mutableStateOf(session.activeCrossLayerLinks.size) }
-    var runtimeHintCount by remember(session) { mutableStateOf(session.discoveredCrossLayerHints.size) }
-    var runtimeEffectCount by remember(session) { mutableStateOf(session.openedCrossLayerEffects.size) }
+    var runtimeLinkCount by remember(session) { mutableStateOf(session.activeLinkCount) }
+    var runtimeHintCount by remember(session) { mutableStateOf(session.discoveredHintCount) }
+    var runtimeEffectCount by remember(session) { mutableStateOf(session.openedEffectCount) }
+    var runtimeStars by remember(session) { mutableStateOf(session.collectedStarCount) }
+    LaunchedEffect(session, controls.mistEnabled) { session.scene.setMist(controls.mistEnabled) }
     var pendingCommand by remember(session) { mutableStateOf<MazeCommand?>(null) }
     var showingHelp by remember(session) { mutableStateOf(false) }
     var debugReplayRunning by remember(session) { mutableStateOf(false) }
     var debugReplayStatus by remember(session) {
         mutableStateOf<MazeDebugReplayStatus?>(null)
     }
-    val playingState by rememberUpdatedState(playing && !showingHelp)
+    var showingSettings by remember(session) { mutableStateOf(false) }
+    val playingState by rememberUpdatedState(!showingHelp && !showingSettings && !finished)
+    val hands = remember(session) { MazeHandInput() }
+    val step = remember(session) { MazeStepInput() }
+    val focused by LocalSpatialContainerStateManager.current.isFocused
+    val tracking by rememberUpdatedState(controls.handsEnabled && focused && playingState &&
+        pendingCommand == null && !debugReplayRunning && !session.model.completed)
+    LaunchedEffect(playingState, focused, debugReplayRunning) {
+        if (!playingState || !focused || debugReplayRunning) step.cancel()
+        Log.i("MazeStage", "maze_input playing=$playingState focused=$focused hands=${controls.handsEnabled}")
+    }
+    var handStatus by remember(session) { mutableStateOf("") }
+    var nearTimeWall by remember(session) { mutableStateOf(false) }
+    var currentPace by remember(session) { mutableStateOf(session.pace) }
+    var changePace by remember(session) { mutableStateOf(false) }
+    var trackingIssue by remember(session) { mutableStateOf("") }
+    var commandNotice by remember(session) { mutableStateOf("") }
+    LaunchedEffect(commandNotice) {
+        if (commandNotice.isNotEmpty()) {
+            delay(2200L)
+            commandNotice = ""
+        }
+    }
+    LaunchedEffect(hands, tracking) {
+        hands.clear()
+        handStatus = ""
+        trackingIssue = ""
+        if (!tracking) return@LaunchedEffect
+        try {
+            val provider = HandTrackingProvider()
+            try {
+                val result = provider.start()
+                Log.i("MazeStage", "hand_tracking start=$result support=${provider.supportState}")
+                trackingIssue = when (provider.supportState) {
+                    DataProvider.SupportState.WITHOUT_PERMISSION -> "缺少手部追踪权限，请打开控制设置"
+                    DataProvider.SupportState.NOT_IN_FULL_SPACE -> "正在等待进入沉浸空间"
+                    DataProvider.SupportState.DEVICE_NOT_SUPPORTED -> "手部追踪暂不可用，请检查头显设置"
+                    else -> ""
+                }
+                var firstPose = true
+                provider.dataFlow.collect { frame ->
+                    trackingIssue = ""
+                    hands.update(
+                        frame.left?.thumbGap(HandJoint.Index.INDEX_TIP),
+                        frame.right?.thumbGap(HandJoint.Index.MIDDLE_TIP),
+                        frame.right?.thumbGap(HandJoint.Index.INDEX_TIP),
+                        SystemClock.elapsedRealtime(),
+                        frame.leftPinch?.takeIf { it.isReady }?.pinchValue,
+                        frame.right?.takeIf { it.handJoints.size >= 26 }
+                            ?.get(HandJoint.Index.THUMB_TIP)?.position?.let(session::handLateral),
+                    )
+                    if (firstPose && hands.tracked) {
+                        firstPose = false
+                        Log.i("MazeStage", "hand_tracking pose received")
+                    }
+                }
+            } finally {
+                hands.clear()
+                provider.stop()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            trackingIssue = "手部追踪启动失败，可用「前进一步」或手柄"
+            Log.w("MazeStage", "Hand tracking unavailable", failure)
+        }
+    }
     val listener = remember(controller) {
         ControllerTrackingProvider.ControllerActionListener { actions -> controllerActions.set(actions) }
     }
 
     fun updateHud() {
         runtimeState = session.model.state
+        nearTimeWall = session.geometry.nearTimeWall(session.player)
+        currentPace = session.pace
         runtimeLayer = session.activeLayer
-        runtimeLinkCount = session.activeCrossLayerLinks.size
-        runtimeHintCount = session.discoveredCrossLayerHints.size
-        runtimeEffectCount = session.openedCrossLayerEffects.size
+        runtimeLinkCount = session.activeLinkCount
+        runtimeHintCount = session.discoveredHintCount
+        runtimeEffectCount = session.openedEffectCount
+        if (session.collectedStarCount > runtimeStars) {
+            commandNotice = when {
+                session.collectedStarCount < 3 -> "找到紫星！已收集 ${session.collectedStarCount}/3"
+                active.challenge -> "三颗紫星已集齐！继续寻找出口"
+                else -> "三颗紫星已集齐！通关时额外获得 1 枚记忆碎片"
+            }
+        }
+        runtimeStars = session.collectedStarCount
+    }
+
+    fun hudClick(action: () -> Unit): () -> Unit = {
+        if (hands.acceptsClick(SystemClock.elapsedRealtime())) action()
     }
 
     fun requestCommand(command: MazeCommand, source: String) {
@@ -557,6 +864,8 @@ private fun MazeRuntime(
             return
         }
         if (BuildConfig.DEBUG) MazeDebugKeyboard.clearMovement()
+        hands.clear()
+        step.cancel()
         pendingCommand = command
         runtimeScope.launch {
             try {
@@ -564,6 +873,15 @@ private fun MazeRuntime(
                 val applied = when (command) {
                     MazeCommand.SWITCH_LAYER -> session.toggleLayer()
                     MazeCommand.RESET -> session.reset()
+                    MazeCommand.TURN_LEFT, MazeCommand.TURN_RIGHT -> session.turn(command == MazeCommand.TURN_RIGHT)
+                }
+                commandNotice = when {
+                    applied -> ""
+                    command == MazeCommand.SWITCH_LAYER && session.switchBlockedByWall -> "另一层这里是墙 · 先走出门框再切换"
+                    session.model.completed -> "已到达出口，即将显示结算"
+                    session.model.pendingTransition?.trigger == MazeTrigger.P2 -> "通道调整中 · 回到 P2 中央站稳，稍后再切层"
+                    session.model.pendingTransition != null -> "机关动作中 · 等门打开后松手再捏"
+                    else -> "暂时无法操作 · 请站稳，松手后重试"
                 }
                 updateHud()
                 report(applied)
@@ -630,19 +948,44 @@ private fun MazeRuntime(
             val layerNow = actions?.right?.aButtonPressed == true
             val layerEdge = layerNow && !layerHeld
             layerHeld = layerNow
+            val nowMs = SystemClock.elapsedRealtime()
+            if (!tracking) hands.clear()
+            val handSwitch = hands.consumeSwitch(nowMs)
+            val handTurn = hands.turnDegrees(nowMs, controls.smoothTurning)
+            if (handTurn != 0f && !controls.smoothTurning) Log.i("MazeStage", "hand_turn degrees=$handTurn")
+            val handForward = hands.forward(nowMs)
+            val walking = handForward > 0f && !resetEdge && !layerEdge && !handSwitch
+            if (walking || !playingState || !focused || debugReplayRunning) step.cancel()
+            val stepping = step.active(nowMs)
+            handStatus = when {
+                !tracking -> ""
+                hands.steering && controls.smoothTurning -> "平滑转向 · 右手左右移动，松开停转"
+                hands.steering -> "分段转向 · 向左或右移，回到起点后可再拨一次"
+                walking -> "前进中 · 松开左手停步，右手捏食指左右移动转向"
+                hands.readyToWalk -> "左食指前进 · 右食指捏住左右移转向 · 右中指切层"
+                hands.tracked -> "张开左手准备前进 · 右手捏食指左右移动转向"
+                else -> "未检测到手 · 请抬手张开手指，或点「前进一步」"
+            }
             session.onTracking(
                 headsetPosition = data.hmdPose.position,
                 headsetRotation = data.hmdPose.rotation,
-                stickX = if (playingState) actions?.left?.thumbstickValue?.x ?: 0f else 0f,
-                stickY = if (playingState) actions?.left?.thumbstickValue?.y ?: 0f else 0f,
-                paceTogglePressed = playingState && paceEdge,
-                nowMs = SystemClock.elapsedRealtime(),
-                allowMovement = playingState && !resetEdge,
+                stickX = if (playingState && !walking && !stepping) actions?.left?.thumbstickValue?.x ?: 0f else 0f,
+                stickY = when {
+                    walking -> handForward
+                    stepping -> 1f
+                    else -> actions?.left?.thumbstickValue?.y ?: 0f
+                },
+                paceTogglePressed = playingState && (paceEdge || changePace),
+                nowMs = nowMs,
+                allowMovement = playingState && !resetEdge && !layerEdge && !handSwitch && pendingCommand == null,
+                turnDegrees = handTurn,
                 keyboardStick = if (BuildConfig.DEBUG) MazeDebugKeyboard.sampleMovement() else null,
             )
+            changePace = false
             if (playingState) {
                 if (resetEdge) requestCommand(MazeCommand.RESET, "controller")
                 else if (layerEdge) requestCommand(MazeCommand.SWITCH_LAYER, "controller")
+                else if (handSwitch) requestCommand(MazeCommand.SWITCH_LAYER, "hand")
             }
             updateHud()
         }
@@ -665,90 +1008,223 @@ private fun MazeRuntime(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        key(session) {
-            SpatialView(modifier = Modifier.fillMaxSize(), initial = { content, _ ->
-                content.addEntity(session.scene.root)
+    val hud = remember(session) {
+        Entity().apply {
+            components.set(AnchorComponent(AnchorTarget.createCameraTarget()).apply {
+                positionOffset = Vector3(0f, -0.26f, -1f)
             })
         }
-        if (showingHelp) {
-            CenteredMenu("使用说明") {
-                MazeHelpContent()
-                Spacer(Modifier.height(10.dp))
-                Button(onClick = { showingHelp = false }) { Text("返回当前页面") }
-            }
-        } else if (!playing) {
-            Column(Modifier.align(Alignment.BottomStart).padding(24.dp),
-                horizontalAlignment = Alignment.Start,
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("第 ${active.level.levelIndex} 关 · ${MazeLayerTheme.NOW.label} · 入口在${if (active.layout.entrance.side == EntranceSide.LEFT) "左" else "右"}前方")
-                Text("地图 ${active.layout.cells.size} 格 · 有效路线判断 ${active.layout.decisionBudget} 次 · 最短解 ${active.layout.minimumSolutionSteps} 步")
-                Text("静态路口 ${active.layout.visibleJunctions} · 远程重组 ${active.layout.reconfigurationEvents} 次")
-                Text("沿前庭地面引导线，从石门进入迷宫")
-                Button(onClick = onEnter) { Text("从入口进入") }
-                if (active.level.visitedCells.isNotEmpty() || active.level.checkpoint.state != MazeState.T0) {
-                    Button(onClick = onResume) { Text("继续上次安全位置") }
-                }
-                Button(onClick = { showingHelp = true }) { Text("查看操作说明") }
-                Button(onClick = onLeave) { Text("返回档案") }
-            }
-        } else {
-            Column(Modifier.align(Alignment.TopStart).padding(14.dp),
-                horizontalAlignment = Alignment.Start,
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = onLeave) { Text("保存并返回档案") }
-                    Button(onClick = { showingHelp = true }) { Text("操作说明") }
-                }
-                Text("第 ${active.level.levelIndex} 关 · ${MazeLayerTheme.forLayer(runtimeLayer).label} · ${runtimeState.name} · ${mazeLayerLabel(runtimeLayer)}")
-                if (active.level.generatorVersion >= 4) {
-                    val links = remember(active.layout) { MazeCrossLayerPlan.links(active.layout) }
-                    Text("跨层线索 ${runtimeHintCount}/${links.size} · 已激活链接 ${runtimeLinkCount}/${links.size} · 已改变通路 ${runtimeEffectCount}/${links.count { it.effectPassageKey != null }}")
-                }
-                Text("有效路线判断 ${active.layout.decisionBudget} · 最短解 ${active.layout.minimumSolutionSteps} 步")
-                Text("静态路口 ${active.layout.visibleJunctions} · 远程重组 ${active.layout.reconfigurationEvents} 次")
-                Text("下一目标：${mazeObjective(runtimeState)}")
-                Text("左摇杆移动 · 左 X 重置 · 左 Y 速度 · 右 A 切换时间层")
-                Button(
-                    enabled = pendingCommand == null,
-                    onClick = { requestCommand(MazeCommand.SWITCH_LAYER, "hud") },
-                ) {
-                    Text(when (pendingCommand) {
-                        MazeCommand.SWITCH_LAYER -> "正在重建${mazeLayerLabel(runtimeLayer.toggled())}…"
-                        MazeCommand.RESET -> "重置中…"
-                        null -> "切换到${mazeLayerLabel(runtimeLayer.toggled())}"
-                    })
-                }
-                if (BuildConfig.DEBUG) {
-                    Text("调试键盘 · ↑↓←→ 移动 · F6 切层 · F7 重置")
-                    Button(
-                        onClick = {
-                            if (!debugReplayRunning && session.startDebugReplay(SystemClock.elapsedRealtime())) {
-                                MazeDebugKeyboard.clearMovement()
-                                debugReplayRunning = true
+    }
+    DisposableEffect(hud) { onDispose { hud.destroy(true) } }
+    LaunchedEffect(hud, showingHelp, showingSettings) {
+        val height = if (showingHelp || showingSettings) 0f else -0.26f
+        hud.components[AnchorComponent::class.java]?.positionOffset = Vector3(0f, height, -1f)
+    }
+    val links = remember(active.layout) { MazeCrossLayerPlan.links(active.layout) }
+    key(session) {
+        SpatialView(
+            modifier = Modifier.fillMaxSize(),
+            attachments = {
+                AttachmentPanel("maze-controls") {
+                    PicoTheme {
+                        Column(
+                            Modifier.width(820.dp).background(Color(0xF5E3EAE4), RoundedCornerShape(24.dp)).padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val available = pendingCommand == null && !debugReplayRunning && !finished
+                            when {
+                                finished -> Text("已通关 · 正在返回结算窗口", style = PicoTheme.typography.headlineMedium)
+                                showingHelp -> Box(Modifier.height(640.dp)) {
+                                    MazeHelp("继续游戏") { showingHelp = false }
+                                }
+                                showingSettings -> {
+                                    Text("控制设置 · 已暂停", style = PicoTheme.typography.headlineMedium)
+                                    ControlSettings(controls)
+                                    Text("静态路口 ${active.layout.visibleJunctions} · 远程重组 ${active.layout.reconfigurationEvents} 次")
+                                    if (active.level.generatorVersion >= 4) {
+                                        Text("跨层线索 $runtimeHintCount/${links.size} · 已激活链接 $runtimeLinkCount/${links.size} · 已改变通路 $runtimeEffectCount/${links.count { it.effectPassageKey != null }}")
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = { showingSettings = false }) { Text("继续游戏") }
+                                        Button(onClick = { showingSettings = false; showingHelp = true }) { Text(HELP_TITLE) }
+                                        Button(onClick = onLeave) { Text(active.exitLabel) }
+                                    }
+                                    if (BuildConfig.DEBUG) {
+                                        Button(enabled = available, onClick = {
+                                            if (session.startDebugReplay(SystemClock.elapsedRealtime())) {
+                                                MazeDebugKeyboard.clearMovement()
+                                                showingSettings = false
+                                                debugReplayRunning = true
+                                            }
+                                        }) { Text("Debug 回放 P1→K→P2→P3→出口") }
+                                    }
+                                }
+                                else -> {
+                                    val objective = if (nearTimeWall) {
+                                        if (runtimeLayer == MazeLayer.NOW) "蓝色条纹墙 · 切到未来层通过"
+                                        else "橙色条纹墙 · 切到现在层通过"
+                                    } else "下一目标：${mazeObjective(runtimeState)}"
+                                    val stars = if (active.layout.stars.isEmpty()) "" else " · ★ $runtimeStars/3"
+                                    Text("${active.title} · ${mazeLayerLabel(runtimeLayer)}$stars · $objective")
+                                    Text(when {
+                                        debugReplayRunning -> debugReplayStatus?.message ?: "Debug 回放进行中…"
+                                        pendingCommand == MazeCommand.SWITCH_LAYER -> "正在切换时间层…"
+                                        commandNotice.isNotEmpty() -> commandNotice
+                                        !controls.handsEnabled -> "左摇杆移动 · 徒手玩请点「控制设置」开启手势"
+                                        !focused -> "追踪已暂停 · 请返回迷宫"
+                                        trackingIssue.isNotEmpty() -> trackingIssue
+                                        else -> handStatus.ifEmpty { "手势已开启 · 请将左手张开放在视野内" }
+                                    })
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(enabled = available, onClick = hudClick { requestCommand(MazeCommand.TURN_LEFT, "hud") }) {
+                                            Text("左转")
+                                        }
+                                        Button(enabled = available, onClick = hudClick { step.request(SystemClock.elapsedRealtime()) }) {
+                                            Text("前进一步")
+                                        }
+                                        Button(enabled = available, onClick = hudClick { requestCommand(MazeCommand.TURN_RIGHT, "hud") }) {
+                                            Text("右转")
+                                        }
+                                        Button(enabled = available, onClick = hudClick { requestCommand(MazeCommand.SWITCH_LAYER, "hud") }) {
+                                            Text("切到${mazeLayerLabel(runtimeLayer.toggled())}")
+                                        }
+                                        Button(enabled = available, onClick = hudClick { changePace = true }) {
+                                            Text(if (currentPace == WalkPace.STANDARD) "慢速" else "标准速度")
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(enabled = available, onClick = hudClick { showingSettings = true }) { Text("控制设置") }
+                                        Button(onClick = hudClick { showingHelp = true }) { Text(HELP_TITLE) }
+                                        Button(onClick = hudClick(onLeave)) { Text(active.exitLabel) }
+                                    }
+                                }
                             }
-                        },
-                        enabled = !debugReplayRunning && pendingCommand == null,
-                    ) { Text(if (debugReplayRunning) "Debug 回放进行中…" else "Debug 回放 P1→K→P2→P3→出口") }
-                    debugReplayStatus?.let { status ->
-                        Text("[Debug] ${status.message} · ${status.state} · ${status.steps} 帧")
+                        }
                     }
                 }
-            }
-        }
+            },
+            initial = { content, attachment ->
+                content.addEntity(session.scene.root)
+                content.addEntity(hud)
+                val panel = attachment.entity("maze-controls")
+                if (panel != null) hud.addChild(panel)
+                Log.i("MazeStage", "maze_hud attached=${panel != null}")
+            },
+        )
     }
 }
 
 @Composable
-private fun MazeHelpContent() {
-    Text("先看懂入口，再开始探索；每位用户都有自己的地图。")
-    Spacer(Modifier.height(10.dp))
-    Text("左摇杆移动 · 左 X 重置本关 · 左 Y 切换速度 · 右 A 切换时间层")
-    Text("模拟器请使用手柄模式。W/A/S/D 会移动模拟头显，可能触发安全透视。")
+private fun ControlRow(controls: MazeControls, onSettings: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(controls.status)
+        if (!controls.handsEnabled) {
+            Button(enabled = !controls.requesting, onClick = { controls.setHands(true) }) { Text("开启手势") }
+        }
+        Button(onClick = onSettings) { Text("控制设置") }
+    }
+}
+
+@Composable
+private fun ControlSettings(controls: MazeControls) {
+    Text(controls.status)
     Spacer(Modifier.height(8.dp))
-    Text("在入口观察区沿绿色门楣和地面引导线进入。")
-    Text("机关顺序：P1 → K → P2 → P3 → 出口。")
-    Text("新版关卡中，P1 和钥匙会激活未来层线索。找到线索可以打开现在层的支路。")
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(enabled = !controls.requesting && !controls.handsEnabled, onClick = { controls.setHands(true) }) {
+            Text(if (controls.handsEnabled) "手势已开启" else "开启手势")
+        }
+        Button(enabled = !controls.requesting, onClick = { controls.setHands(false) }) { Text("仅用手柄或按钮") }
+    }
+    Spacer(Modifier.height(8.dp))
+    if (!controls.handsEnabled) Text("请开启头显手部追踪，并在系统应用权限中允许 MazeStage 访问。")
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(enabled = controls.smoothTurning, onClick = { controls.selectSmoothTurning(false) }) {
+            Text(if (controls.smoothTurning) "分段转向" else "已选 · 分段 30°")
+        }
+        Button(enabled = !controls.smoothTurning, onClick = { controls.selectSmoothTurning(true) }) {
+            Text(if (controls.smoothTurning) "已选 · 平滑转向" else "平滑转向")
+        }
+        Button(onClick = controls::toggleMist) { Text(if (controls.mistEnabled) "远雾：开" else "远雾：关") }
+    }
+    Text("进场先张开左手，拇指捏住食指前进，松开停步。")
+    Text("右手拇指捏住食指，左右移动超过 3 厘米转向。轻捏点菜单。")
+    Text("右手伸开食指，拇指捏中指切层。也可用左摇杆或点「前进一步」。")
+    Text("自动记住这台设备上的选择，仅在关内游玩时读取手势。")
+}
+
+private const val HELP_TITLE = "手势与操作说明"
+
+private enum class HelpTopic(val label: String, vararg val lines: String) {
+    HANDS(
+        "手势玩法",
+        "在头显系统中开启手部追踪。点「控制设置」→「开启手势」，允许追踪。",
+        "选择或新建档案，在「准备出发」确认显示「手势已开启 · 已授权」。",
+        "点「从入口进入」即开始。先将左手放在视野内，张开手指。",
+        "左手前进　拇指捏住食指约 0.25 秒。转头改变方向，松手停步。",
+        "转向　右手捏住食指约 0.25 秒，左右移动超过 3 厘米。可边走边转。",
+        "分段转向每次 30°，回到起点再拨或松开重捏。平滑转向偏移越大越快。可在控制设置里切换。",
+        "右手切层　伸开食指，拇指捏住中指约 0.35 秒，切换现在和未来。",
+        "点击菜单　右手拇指和食指轻捏一下。想走慢些，点「慢速」。",
+    ),
+    TROUBLESHOOTING(
+        "手势没反应",
+        "在档案、准备出发或关内点「控制设置」。手势开启后会自动记住。",
+        "若曾拒绝授权，在头显的应用权限里为 MazeStage 允许手部追踪。",
+        "看向前方，点视野下方的「前进一步」试走。无需开启手势或再次点开始。",
+        "切层、退出帮助或追踪中断后，先在视野内张开手，再重新捏合。",
+        "右手切层时食指要离开拇指。每次只切一层，也可以直接点切层按钮。",
+    ),
+    ROUTE(
+        "路线与存档",
+        "同一档案继续原图。选「随机挑战」每局换图，不保存进度或发放碎片。",
+        "浅绿色菱形是你走过的岔路口，两层共享，不是机关。",
+        "新图在入口区、钥匙区和 P3 区各藏一颗紫星，走近自动收集。先找钥匙区的星再触发 P2。",
+        "紫星两层共享，不影响通关。档案模式集齐后通关多得一枚碎片。控制设置可关闭远雾。",
+        "在出发页看入口在左前方还是右前方，进场后沿地面引导线穿过石门。",
+        "时空迷宫中，蓝色条纹墙在未来开放，橙色条纹墙在现在开放。切换不改变位置。",
+        "先走出门框再切回去，否则另一层的墙会挡住你。没有条纹的普通墙不能靠切层穿过。",
+        "找到金色 P1 打开第一道门，再去 A 区拿钥匙 K。",
+        "回到 H 区触发 P2，等通路重排。去 C 区触发 P3。",
+        "沿绿色引导线走到出口 E。迷路时看「下一目标」。",
+        "抵达出口会自动结算。选「进入下一关」或「返回档案」。查看空间全图时，点下方「返回结算」。",
+        "P1 和钥匙会激活未来层线索。找到线索可以打开现在层的支路。",
+        "中途离开可点「保存并返回档案」，下次选择同一档案继续。",
+        "在档案页点「删除存档」，核对用户名后点「确认删除」。该档案的进度、图鉴和碎片将永久删除。",
+    ),
+    CONTROLLER(
+        "手柄操作",
+        "左摇杆移动，转头改变前进方向。右手柄 A 键切换现在和未来。",
+        "左手柄 Y 键切换慢速和标准速度，选择会保存在档案里。",
+        "左手柄 X 键重置本关。地图保留，机关和路线进度清空，回到现在层入口。",
+        "模拟器请使用手柄模式。W/A/S/D 移动模拟头显，可能触发安全透视。",
+    ),
+}
+
+@Composable
+private fun MazeHelp(returnLabel: String, onSettings: (() -> Unit)? = null, onReturn: () -> Unit) {
+    var topic by remember { mutableStateOf(HelpTopic.HANDS) }
+    CenteredMenu(topic.label) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HelpTopic.entries.forEach { option ->
+                Button(enabled = option != topic, onClick = { topic = option }) { Text(option.label) }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        key(topic) {
+            LazyColumn(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(topic.lines.size) { index -> Text(topic.lines[index]) }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (onSettings != null) Button(onClick = onSettings) { Text("控制设置") }
+            Button(onClick = onReturn) { Text(returnLabel) }
+        }
+    }
 }
 
 @Composable
@@ -807,6 +1283,7 @@ private fun mazeMapPreview(
                 cell == layout.triggerCells[MazeTrigger.P1] ||
                     cell == layout.triggerCells[MazeTrigger.P2] ||
                     cell == layout.triggerCells[MazeTrigger.P3] -> "机"
+                cell in layout.stars -> "★"
                 id in route -> "●"
                 id in visited -> "·"
                 else -> "□"

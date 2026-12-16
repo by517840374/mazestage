@@ -79,6 +79,9 @@ internal class MazeSession(
         private set
     private var lastLoggedPlayer = player
     private val visitedCells = initialVisitedCells.mapTo(mutableSetOf()) { MazeRouteCell.parse(it).key }
+    private val starIds = geometry.layout.stars.mapTo(mutableSetOf(), MazeLogicalCells::cellKey)
+    private val collectedStars = geometry.layout.collectedStars(visitedCells).toMutableSet()
+    val collectedStarCount get() = collectedStars.size
     private val routeCells = initialRouteCells.mapTo(mutableListOf()) { MazeRouteCell.parse(it).key }
     private var lastCell: MazeRouteCell? = routeCells.lastOrNull()?.let(MazeRouteCell::parse)
     var pace: WalkPace = initialPace
@@ -86,9 +89,9 @@ internal class MazeSession(
     var activeLayer: MazeLayer = initialLayer
         private set
 
-    val activeCrossLayerLinks: Set<String> get() = activeLinkStates.toSet()
-    val discoveredCrossLayerHints: Set<String> get() = discoveredHints.toSet()
-    val openedCrossLayerEffects: Set<String> get() = openedLayerEffects.toSet()
+    val activeLinkCount get() = activeLinkStates.size
+    val discoveredHintCount get() = discoveredHints.size
+    val openedEffectCount get() = openedLayerEffects.size
     val decisionStats: MazeDecisionStats
         get() = MazeDecisionStats(
             staticJunctionsVisited = visitedJunctions.size,
@@ -138,6 +141,8 @@ internal class MazeSession(
     init {
         geometry = requireNotNull(layerGeometries[activeLayer])
         scene.setActiveLayer(activeLayer)
+        scene.setCollectedStars(collectedStars)
+        scene.setTrail(geometry.layout.markedJunctions(visitedCells))
         syncPassageWalls()
         scene.setGates(g1Open, leftOpen, rightOpen, g3Open)
         scene.applyState(model.state)
@@ -149,16 +154,26 @@ internal class MazeSession(
         }
     }
 
-    /** Switch layers only at a stable point; the current Phase-B links are
-     * additive hints and never mutate the core gate graph. */
-    suspend fun toggleLayer(): Boolean {
-        if (model.completed || transition != null || physical == null || layerSwitchInProgress || debugReplay != null) return false
-        if (geometry.cellAt(player) == null && !geometry.entrance.approachBounds.contains(player)) return false
+    var switchBlockedByWall = false
+        private set
+
+    suspend fun toggleLayer(): Boolean = switchLayer(replay = false)
+
+    private suspend fun switchLayer(replay: Boolean): Boolean {
+        switchBlockedByWall = false
+        if (model.completed || transition != null || physical == null || layerSwitchInProgress ||
+            (!replay && debugReplay != null)) return false
+        val edges = openEdgesNow()
+        val nextLayer = activeLayer.toggled()
+        val nextGeometry = requireNotNull(layerGeometries[nextLayer])
+        val mappedPoint = MazeLayerMapping.destination(geometry, nextGeometry, player, edges)
+        if (mappedPoint == null) {
+            switchBlockedByWall = true
+            Log.i(TAG, "layer_switch_blocked target=$nextLayer reason=wall")
+            return false
+        }
         layerSwitchInProgress = true
         return try {
-            val nextLayer = activeLayer.toggled()
-            val nextGeometry = requireNotNull(layerGeometries[nextLayer])
-            val mappedPoint = MazeLayerMapping.point(geometry, nextGeometry, player)
             scene.setActiveLayerBatched(nextLayer, mappedPoint, physical, latestHeadsetRotation)
             activeLayer = nextLayer
             geometry = nextGeometry
@@ -177,6 +192,19 @@ internal class MazeSession(
         }
     }
 
+    fun turn(right: Boolean): Boolean {
+        if (model.completed || layerSwitchInProgress || debugReplay != null) return false
+        return scene.turn(if (right) 30f else -30f, physical ?: return false, player)
+    }
+
+    fun handLateral(position: Vector3): Float? {
+        val head = physical ?: return null
+        val forward = latestHeadsetRotation?.rotateVector(Vector3(0f, 0f, -1f)) ?: return null
+        val length = sqrt(forward.x * forward.x + forward.z * forward.z)
+        if (length < 0.1f) return null
+        return ((position.z - head.z) * forward.x - (position.x - head.x) * forward.z) / length
+    }
+
     fun onTracking(
         headsetPosition: Vector3,
         headsetRotation: Quat,
@@ -185,6 +213,7 @@ internal class MazeSession(
         paceTogglePressed: Boolean,
         nowMs: Long,
         allowMovement: Boolean = true,
+        turnDegrees: Float = 0f,
         keyboardStick: MazeKeyboardStick? = null,
     ) {
         val valid = headsetPosition.x.isFinite() && headsetPosition.z.isFinite() && headsetRotation.isFinite()
@@ -198,6 +227,7 @@ internal class MazeSession(
         if (layerSwitchInProgress) {
             physical = currentPhysical
             lastMs = nowMs
+            scene.followDuringSwitch(currentPhysical)
             return
         }
         scene.alignToHeadset(headsetRotation)
@@ -238,6 +268,7 @@ internal class MazeSession(
         val physicalDz = if (abs(measuredDx) <= 0.4f && abs(measuredDz) <= 0.4f) measuredDz else 0f
         physical = currentPhysical
 
+        if (turnDegrees != 0f && turnDegrees.isFinite()) scene.turn(turnDegrees, currentPhysical, player)
         val forward3 = headsetRotation.rotateVector(Vector3(0f, 0f, -1f))
         val magnitude = sqrt(forward3.x * forward3.x + forward3.z * forward3.z)
         val worldForwardX = if (magnitude > 0.001f) forward3.x / magnitude else 0f
@@ -271,7 +302,7 @@ internal class MazeSession(
     }
 
     /** Advance one replay frame. The caller should invoke this once per UI frame. */
-    fun debugReplayStep(nowMs: Long): MazeDebugReplayStatus {
+    suspend fun debugReplayStep(nowMs: Long): MazeDebugReplayStatus {
         val replay = debugReplay
         if (!BuildConfig.DEBUG) return debugReplayStatus("disabled")
         if (replay == null) return debugReplayStatus("idle")
@@ -284,12 +315,15 @@ internal class MazeSession(
         replay.lastMs = nowMs
         val targetTrigger = MazeGraph.nextObjective(model.state)
         val target = geometry.triggerCenters.getValue(targetTrigger)
-        val path = geometry.debugPath(player, target, openEdgesNow())
+        val path = geometry.debugPath(player, target, openEdgesNow(), planAcrossTime = true)
         // A cell-centre route begins with the cell we are already in. Do not
         // steer back to that centre after a collision has left us near a wall;
         // advance to the next passage centre instead.
         val skipCurrentCell = if (geometry.entrance.approachBounds.contains(player)) 0 else 1
         val waypoint = path.drop(skipCurrentCell).firstOrNull { distanceSquared(player, it) > 0.09f } ?: target
+        if (transition == null && geometry.layout.sharedTimeline && !geometry.isWalkable(waypoint, openEdgesNow())) {
+            if (switchLayer(replay = true)) return debugReplayStatus("切换时间层")
+        }
         if (path.isEmpty()) {
             Log.w(TAG, "debug_replay_path_empty target=$targetTrigger state=${model.state} player=${player.x},${player.z}")
         } else if (replay.steps % 60 == 0) {
@@ -387,8 +421,15 @@ internal class MazeSession(
         if (entry == lastCell) return false
         lastCell = entry
         visitedCells += entry.key
+        if (entry.gridId in starIds && collectedStars.add(entry.gridId)) {
+            scene.setCollectedStars(collectedStars)
+            Log.i(TAG, "star_collected layer=$activeLayer count=$collectedStarCount")
+        }
         routeCells += entry.key
         if (geometry.layout.isJunction(cell)) {
+            if (geometry.layout.sharedTimeline && cell !in geometry.layout.triggerCells.values) {
+                scene.markJunction(cell)
+            }
             visitedJunctions += entry.key
             Log.d(TAG, "junction_encountered layer=$activeLayer cell=${entry.gridId} total=${visitedJunctions.size}")
         }
@@ -415,6 +456,9 @@ internal class MazeSession(
             lastLoggedPlayer = player
             lastRoom = MazeNode.S
             visitedCells.clear()
+            collectedStars.clear()
+            scene.setCollectedStars(collectedStars)
+            scene.setTrail(emptySet())
             routeCells.clear()
             lastCell = null
             visitedJunctions.clear()
@@ -542,15 +586,19 @@ internal class MazeSession(
     }
 
     private fun progressSnapshot(): MazeRunProgress {
-        val safeNode = geometry.roomAt(player) ?: when (model.state) {
+        val savedCell = if (geometry.layout.sharedTimeline) geometry.mappingCell(player, openEdgesNow())
+            else geometry.cellAt(player)
+        val safeNode = savedCell?.node ?: when (model.state) {
             MazeState.T0 -> MazeNode.S
             MazeState.T1, MazeState.T2, MazeState.T3 -> MazeNode.H
             MazeState.T4 -> MazeNode.C
         }
-        val safeCellId = geometry.cellAt(player)?.let { cell ->
-            if (activeLayer == MazeLayer.NOW) "${cell.col},${cell.row}"
+        val safeCellId = savedCell?.let { cell ->
+            if (activeLayer == MazeLayer.NOW || geometry.layout.sharedTimeline) "${cell.col},${cell.row}"
             else "logical:${MazeLogicalCells.id(geometry.layout, cell)}"
-        } ?: lastCell?.gridIdIn(MazeLayer.NOW)?.takeIf { activeLayer == MazeLayer.NOW } ?: "entrance"
+        } ?: lastCell?.gridIdIn(MazeLayer.NOW)?.takeIf {
+            !geometry.layout.sharedTimeline && activeLayer == MazeLayer.NOW
+        } ?: "entrance"
         return MazeRunProgress(
             checkpoint = model.checkpoint(safeNode).copy(
                 dynamicClosures = activeDynamicClosures.toList(),
@@ -575,7 +623,7 @@ internal class MazeSession(
     }
 
     private fun activateCrossLayerLinks(trigger: MazeTrigger) {
-        if (!crossLayerEffectsEnabled || activeLayer != MazeLayer.NOW) return
+        if (!crossLayerEffectsEnabled || (!geometry.layout.sharedTimeline && activeLayer != MazeLayer.NOW)) return
         val changed = crossLayerLinks
             .filter { it.sourceLayer == activeLayer && it.sourceTrigger == trigger }
             .map { it.id }
@@ -638,7 +686,8 @@ internal class MazeSession(
             )
             val closesPassage = change.closureKey in nextClosedPassages &&
                 change.closureKey !in geometry.closedPassageKeys
-            if (closesPassage && !geometry.canReach(player, objectiveCell, openEdgesNow(), change.closureKey)) {
+            if (closesPassage && !geometry.canReach(player, objectiveCell, openEdgesNow(), change.closureKey,
+                    planAcrossTime = geometry.layout.sharedTimeline)) {
                 // A remote wall may still be the only return edge from the
                 // player's current branch. Keep it pending until the player
                 // has crossed back to a component with a valid objective path.

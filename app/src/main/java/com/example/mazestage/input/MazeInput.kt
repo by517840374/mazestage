@@ -2,7 +2,7 @@ package com.example.mazestage.input
 
 import android.view.KeyEvent
 
-internal enum class MazeCommand { SWITCH_LAYER, RESET }
+internal enum class MazeCommand { SWITCH_LAYER, RESET, TURN_LEFT, TURN_RIGHT }
 
 internal data class MazeKeyboardStick(val x: Float, val y: Float, val tapped: Boolean)
 
