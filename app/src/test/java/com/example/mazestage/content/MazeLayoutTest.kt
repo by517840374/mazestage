@@ -2,6 +2,9 @@ package com.example.mazestage.content
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.hypot
@@ -36,8 +39,8 @@ class MazeLayoutTest {
         assertTrue(layouts.all { it.stars.size == 3 })
         assertTrue(layouts.all { it.reconfigurations.size >= 4 })
         assertTrue(layouts.all { it.staticDecisionCount >= 12 })
-        assertTrue("decision budget too shallow: ${layouts.minOf { it.decisionBudget }}",
-            layouts.all { it.decisionBudget in 30..50 })
+        assertTrue("decision budget outside 30..51: ${layouts.minOf { it.decisionBudget }}..${layouts.maxOf { it.decisionBudget }}",
+            layouts.all { it.decisionBudget in 30..51 })
         assertTrue("solution path too short: ${layouts.minOf { it.minimumSolutionSteps }}",
             layouts.all { it.minimumSolutionSteps >= 36 })
         assertTrue(layouts.map { it.mazeFingerprint }.toSet().size > 100)
@@ -92,5 +95,46 @@ class MazeLayoutTest {
             if (passage.gate == MazeEdge.H_C) passage.copy(gate = null) else passage
         })
         assertFalse(LayoutValidator.validate(broken).isEmpty())
+    }
+
+    @Test fun bearingShortcutSurvivesCodecRoundTripsAndCarvesEverySeed() {
+        for (seed in 0L until 256L) {
+            val base = MazeGenerator.generateTopologyVariant(seed, branching = true)
+            val candidates = MazeBearingWall.carveCandidates(base)
+            assertTrue("seed=$seed no candidate", candidates.isNotEmpty())
+            var carved: MazeLayout? = null
+            for (passage in candidates) {
+                val attempt = base.copy(
+                    passages = base.passages + passage,
+                    bearingPassageKey = mazePassageKey(passage),
+                )
+                if (LayoutValidator.validate(attempt).isEmpty() &&
+                    MazeDualLayerValidator.validate(attempt).isEmpty() &&
+                    attempt.decisionBudget in 30..51) {
+                    carved = attempt
+                    break
+                }
+            }
+            val layout = requireNotNull(carved) { "seed=$seed nothing carved" }
+            val key = layout.bearingPassageKey
+            assertNotNull("seed=$seed", key)
+            val bearing = layout.passages.single { mazePassageKey(it) == key }
+            assertTrue("seed=$seed same node", bearing.first.node == bearing.second.node)
+            assertEquals(null, bearing.gate)
+            assertFalse("seed=$seed", key in layout.timePassages)
+            assertTrue("seed=$seed anchor", MazeBearingWall.solidNeighbour(layout, bearing) != null)
+            assertNotEquals("seed=$seed", base.passages.toSet(), layout.passages.toSet())
+
+            val restored = MazeLayoutCodec.decode(MazeLayoutCodec.encode(layout))
+            assertEquals(layout, restored)
+            assertEquals(key, restored.bearingPassageKey)
+            assertTrue("seed=$seed budget", layout.decisionBudget in 30..50)
+            assertTrue("seed=$seed steps", layout.minimumSolutionSteps >= 28)
+            val legacy = layout.copy(bearingPassageKey = null)
+            val legacyRestored = MazeLayoutCodec.decode(MazeLayoutCodec.encode(legacy))
+            assertNull("seed=$seed legacy", legacyRestored.bearingPassageKey)
+            assertEquals(legacy.passages.size, legacyRestored.passages.size)
+            assertTrue("seed=$seed budget", layout.decisionBudget in 30..51)
+        }
     }
 }

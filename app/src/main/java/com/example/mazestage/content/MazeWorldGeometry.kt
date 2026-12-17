@@ -1,4 +1,4 @@
-package com.example.mazestage.content
+﻿package com.example.mazestage.content
 
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -26,6 +26,7 @@ class MazeWorldGeometry(
     private var dynamicClosures: Set<String> = emptySet()
     private var openedCrossLayerEffects: Set<String> = emptySet()
     private var crossLayerEffectsConfigured: Boolean = false
+    private var bearingOpen = false
     internal var closedPassageKeys: Set<String> = layout.timePassages.filterValues { it != layer }.keys
         private set
     private val timeWalls = closedPassageKeys.map { key -> passageCenter(passageByKey(key)) }
@@ -89,6 +90,18 @@ class MazeWorldGeometry(
         updateClosedPassages()
     }
 
+    /** The bearing shortcut edge counts as traversable only after its panel is shoved open. */
+    fun setBearingOpen(open: Boolean) {
+        bearingOpen = open
+    }
+
+    /** The carved shortcut key; the layout records it, so both layers agree. */
+    private val bearingKey: String? get() = layout.bearingPassageKey
+
+    /** True when [passage] is the closed bearing shortcut the player has not shoved open. */
+    private fun bearingBlocked(passage: MazePassage): Boolean =
+        !bearingOpen && bearingKey != null && mazePassageKey(passage) == bearingKey
+
     private fun updateClosedPassages() {
         closedPassageKeys = MazeCrossLayerPlan.closedPassages(
             layout, layer, dynamicClosures, openedCrossLayerEffects, crossLayerEffectsConfigured,
@@ -117,7 +130,8 @@ class MazeWorldGeometry(
     fun isWalkable(point: MazePoint, openEdges: Set<MazeEdge>): Boolean =
         insideForecourt(point) || cellAt(point) != null ||
             connectors.any { (passage, bounds) ->
-                bounds.contains(point) && passageAllowed(passage, openEdges, null)
+                bounds.contains(point) && passageAllowed(passage, openEdges, null) &&
+                    !bearingBlocked(passage)
             }
 
     internal fun mappingCell(point: MazePoint, openEdges: Set<MazeEdge>): MazeCell? {
@@ -200,7 +214,8 @@ class MazeWorldGeometry(
     private fun cellsAt(point: MazePoint, openEdges: Set<MazeEdge>, blockedKey: String?) = buildSet {
         cellAt(point)?.let(::add)
         for ((passage, bounds) in connectors) {
-            if (bounds.contains(point) && passageAllowed(passage, openEdges, blockedKey)) {
+            if (bounds.contains(point) && passageAllowed(passage, openEdges, blockedKey) &&
+                !bearingBlocked(passage)) {
                 add(passage.first)
                 add(passage.second)
             }
@@ -226,6 +241,7 @@ class MazeWorldGeometry(
             val current = queue.removeFirst()
             if (current == target) return true
             for (passage in passages) {
+                if (bearingBlocked(passage)) continue
                 if (!passageAllowed(passage, openEdges, blockedKey) &&
                     !(planAcrossTime && mazePassageKey(passage) in layout.timePassages)) continue
                 val next = when (current) {
@@ -279,6 +295,7 @@ class MazeWorldGeometry(
             val current = queue.removeFirst()
             if (current == targetCell) break
             for (passage in passages) {
+                if (bearingBlocked(passage)) continue
                 if (!passageAllowed(passage, openEdges, null) &&
                     !(planAcrossTime && mazePassageKey(passage) in layout.timePassages)) continue
                 val next = when (current) {

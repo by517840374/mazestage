@@ -35,6 +35,7 @@ data class MazeCheckpoint(
     val linkStates: List<String> = emptyList(),
     val discoveredHints: List<String> = emptyList(),
     val openedLayerEffects: List<String> = emptyList(),
+    val bearingOpen: Boolean = false,
 )
 
 sealed class MazeEvent {
@@ -122,6 +123,15 @@ class MazeModel(private val p2CooldownMs: Long = 350L) {
 
     val hasKey: Boolean get() = state == MazeState.T2 || state == MazeState.T3 || state == MazeState.T4
 
+    /** The bearing shortcut is shoved open once the player finds it. */
+    var bearingOpen: Boolean = false
+        private set
+
+    /** Open the bearing shortcut, collapsing the panel into the far wall. */
+    fun openBearing() {
+        bearingOpen = true
+    }
+
     fun observeTrigger(
         trigger: MazeTrigger,
         inside: Boolean,
@@ -203,6 +213,7 @@ class MazeModel(private val p2CooldownMs: Long = 350L) {
         occupiedTriggers.clear()
         suppressedTriggers.clear()
         nextP2AllowedAtMs = Long.MIN_VALUE
+        bearingOpen = checkpoint.bearingOpen
         val fallback = fallbackNode(state)
         return if (MazeGraph.canReach(state, fallback, checkpoint.safeNode)) checkpoint.safeNode else fallback
     }

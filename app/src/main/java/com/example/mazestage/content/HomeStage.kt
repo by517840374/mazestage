@@ -70,6 +70,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 internal enum class MazeScreen(val needsStage: Boolean = false) {
@@ -809,6 +810,7 @@ private fun MazeRuntime(
     var expanded by remember(session) { mutableStateOf(false) }
     var nearTimeWall by remember(session) { mutableStateOf(false) }
     var nearbyInscription by remember(session) { mutableStateOf<MazeNode?>(null) }
+    var nearBearing by remember(session) { mutableStateOf(false) }
     var currentPace by remember(session) { mutableStateOf(session.pace) }
     var changePace by remember(session) { mutableStateOf(false) }
     var trackingIssue by remember(session) { mutableStateOf("") }
@@ -870,7 +872,12 @@ private fun MazeRuntime(
     fun updateHud() {
         runtimeState = session.model.state
         nearTimeWall = guide == null && session.geometry.nearTimeWall(session.player)
+        session.scene.tickGlow(0.5f)
         nearbyInscription = if (session.model.pendingTransition == null) session.nearbyInscription() else null
+        val bearing = session.bearing
+        val cell = session.geometry.cellAt(session.player)
+        nearBearing = bearing != null && !session.bearingOpen &&
+            cell != null && abs(cell.col - bearing.anchorCell.col) + abs(cell.row - bearing.anchorCell.row) <= 1
         if (guide != null && pendingCommand == null && !debugReplayRunning) {
             guidance = when (session.model.pendingTransition?.trigger) {
                 MazeTrigger.P2 -> "站在 P2 中央，等通道转动完毕"
@@ -1127,6 +1134,7 @@ private fun MazeRuntime(
                                         !focused -> "追踪已暂停 · 请返回迷宫"
                                         commandNotice.isNotEmpty() -> commandNotice
                                         nearbyInscription != null -> "此处有碑文 · 可原地切到未来，开启现在的支路"
+                                        nearBearing -> "墙上有轴承 · 走近推开，抄一条近路"
                                         trackingIssue.isNotEmpty() -> trackingIssue
                                         guidance.isNotEmpty() -> guidance
                                         expanded && controls.handsEnabled -> handStatus

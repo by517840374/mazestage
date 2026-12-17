@@ -9,7 +9,7 @@ class MazeDualLayerTest {
     @Test fun firstVisitUsesTheSameUnscoredRouteAndGuidesBothSidesOfTheWall() {
         val first = firstVisit()
         assertTrue(first.guided && first.challenge && first.profileId == null)
-        assertEquals("a37e23", first.layout.fingerprint.take(6))
+        assertEquals("71437c", first.layout.fingerprint.take(6))
         assertEquals(first.level, firstVisit().level)
         val now = MazeWorldGeometry(first.layout)
         val future = MazeWorldGeometry(first.layout, MazeLayer.FUTURE)
@@ -210,11 +210,24 @@ class MazeDualLayerTest {
         val now = MazeWorldGeometry(layout)
         val future = MazeWorldGeometry(layout, MazeLayer.FUTURE)
         val edges = MazeEdge.entries.toSet()
-        val points = layout.passages.filter { mazePassageKey(it) !in layout.timePassages }.map(now::passageCenter) +
+        val points = layout.passages.filter {
+            mazePassageKey(it) !in layout.timePassages && mazePassageKey(it) != layout.bearingPassageKey
+        }.map(now::passageCenter) +
             listOf(layout.entrance.spawn, layout.entrance.doorway, MazePoint(0.237f, -0.34f))
         for (point in points) {
             assertEquals(point, MazeLayerMapping.destination(now, future, point, edges))
             assertEquals(point, MazeLayerMapping.destination(future, now, point, edges))
+        }
+        val bearing = layout.bearingPassageKey?.let { key ->
+            layout.passages.first { mazePassageKey(it) == key }
+        }
+        if (bearing != null) {
+            now.setBearingOpen(true)
+            future.setBearingOpen(true)
+            for (cell in listOf(bearing.first, bearing.second)) {
+                assertEquals(cell.center, MazeLayerMapping.destination(now, future, cell.center, edges))
+                assertEquals(cell.center, MazeLayerMapping.destination(future, now, cell.center, edges))
+            }
         }
     }
 

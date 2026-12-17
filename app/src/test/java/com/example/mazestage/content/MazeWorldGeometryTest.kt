@@ -1,7 +1,9 @@
 package com.example.mazestage.content
 
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -84,7 +86,9 @@ class MazeWorldGeometryTest {
 
     @Test fun generatedPassagesMatchCollisionAndVisibleGateLocations() {
         for (seed in 0L until 64L) {
-            val world = MazeWorldGeometry(MazeGenerator.generate(seed))
+            val layout = MazeGenerator.generate(seed)
+            val world = MazeWorldGeometry(layout)
+            val bearingKey = layout.bearingPassageKey
             for (passage in world.passages) {
                 val layer = world.layout.timePassages[mazePassageKey(passage)]
                 val traversable = if (layer == MazeLayer.FUTURE) MazeWorldGeometry(world.layout, layer) else world
@@ -97,8 +101,16 @@ class MazeWorldGeometryTest {
                     val other = MazeWorldGeometry(world.layout, layer.toggled())
                     assertFalse(other.isWalkable(other.passageCenter(passage), open))
                 }
-                assertEquals("seed=$seed passage=$passage", to.x, crossed.x, 0.03f)
-                assertEquals("seed=$seed passage=$passage", to.z, crossed.z, 0.03f)
+                if (mazePassageKey(passage) == bearingKey) {
+                    traversable.setBearingOpen(true)
+                    val shoveled = traversable.move(from, to.x - from.x, to.z - from.z, open)
+                    assertEquals("seed=$seed passage=$passage", to.x, shoveled.x, 0.03f)
+                    assertEquals("seed=$seed passage=$passage", to.z, shoveled.z, 0.03f)
+                    traversable.setBearingOpen(false)
+                } else {
+                    assertEquals("seed=$seed passage=$passage", to.x, crossed.x, 0.03f)
+                    assertEquals("seed=$seed passage=$passage", to.z, crossed.z, 0.03f)
+                }
                 if (gate != null) {
                     val blocked = world.move(from, to.x - from.x, to.z - from.z, emptySet())
                     assertFalse("seed=$seed gate=$gate", world.roomAt(blocked) == passage.second.node)
@@ -189,6 +201,49 @@ class MazeWorldGeometryTest {
                 val route = world.routePath(pair.first, target, MazeGraph.openEdges(state), planAcrossTime = true)
                 assertTrue("seed=$seed trigger=${pair.second} route=$route", route.isNotEmpty())
                 assertEquals(target, route.last())
+            }
+        }
+    }
+
+    @Test fun bearingShortcutBlocksCollisionUntilThePanelIsShoved() {
+        for (seed in 0L until 256L) {
+            val layout = MazeGenerator.generate(seed)
+            val key = layout.bearingPassageKey
+            if (key == null) continue
+            val world = MazeWorldGeometry(layout)
+            val passage = world.passageByKey(requireNotNull(key))
+            val anchor = MazeBearingWall.solidNeighbour(layout, passage)
+            if (anchor != null) {
+                assertTrue("seed=$seed anchor joins an endpoint",
+                    passage.first != anchor && passage.second != anchor)
+                assertTrue("seed=$seed anchor walkable", world.isWalkable(anchor.center, emptySet()))
+            }
+
+            for ((from, to) in listOf(passage.first to passage.second, passage.second to passage.first)) {
+                val closed = world.move(from.center,
+                    to.center.x - from.center.x,
+                    to.center.z - from.center.z, emptySet())
+                assertTrue(
+                    "seed=$seed slid through the closed bearing",
+                    abs(closed.x - to.center.x) > 0.03f || abs(closed.z - to.center.z) > 0.03f,
+                )
+            }
+            val closedRoute = world.routePath(passage.first.center, passage.second.center, emptySet())
+            val routeCells = closedRoute.mapNotNull(world::cellAt)
+            val steps = routeCells.zipWithNext { a, b ->
+                (a == passage.first && b == passage.second) || (a == passage.second && b == passage.first)
+            }
+            assertFalse("seed=$seed closed route used the bearing edge", steps.any { it })
+
+            world.setBearingOpen(true)
+            assertTrue("seed=$seed canReach",
+                world.canReach(passage.first.center, passage.second, emptySet()))
+            for ((from, to) in listOf(passage.first to passage.second, passage.second to passage.first)) {
+                val open = world.move(from.center,
+                    to.center.x - from.center.x,
+                    to.center.z - from.center.z, emptySet())
+                assertEquals("seed=$seed", to.center.x, open.x, 0.03f)
+                assertEquals("seed=$seed", to.center.z, open.z, 0.03f)
             }
         }
     }

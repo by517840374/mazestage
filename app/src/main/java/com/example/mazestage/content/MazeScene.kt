@@ -157,7 +157,10 @@ private class MazeLayerScene private constructor(
     private val theme = MazeLayerTheme.forLayer(layer)
     private val starMarkers = mutableMapOf<String, Entity>()
     private val starAnchors = mutableMapOf<String, Entity>()
+    private val starGlows = mutableMapOf<String, Entity>()
     private val trailMarkers = mutableMapOf<MazeCell, Entity>()
+    private val bearingPanels = mutableMapOf<String, Entity>()
+    private var glowClock = 0f
 
     fun showTrail(visited: Set<MazeCell>) {
         if (visited.isEmpty()) {
@@ -194,12 +197,63 @@ private class MazeLayerScene private constructor(
                 addBox(anchor, "star_vertical", Vector3(0.045f, 0.51f, 0.045f), origin, glint)
                 addBox(anchor, "star_horizontal", Vector3(0.43f, 0.045f, 0.045f), origin, glint)
                 addBox(anchor, "star_depth", Vector3(0.045f, 0.045f, 0.43f), origin, glint)
+                starGlows[id] = addStarGlow(contentRoot, id, cell)
                 anchor.components[TransformComponent::class.java]?.position =
                     Vector3(cell.center.x, 1.12f, cell.center.z)
                 anchor
             }
-            marker.enabled = id !in collected
+            val shown = id !in collected
+            marker.enabled = shown
+            starGlows[id]?.enabled = shown
         }
+    }
+
+    /** Animate the star glow and spin, called once per tracking sample. */
+    fun animateGlow(deltaSeconds: Float) {
+        glowClock += deltaSeconds
+        if (starGlows.isEmpty()) return
+        val pulse = 0.82f + 0.28f * sin(glowClock * 2.2f).toFloat()
+        val spin = glowClock * 0.6f
+        for (glow in starGlows.values) {
+            if (!glow.enabled) continue
+            glow.components[TransformComponent::class.java]?.apply {
+                setQuaternion(Quat(Vector3(0f, 1f, 0f), spin))
+                scaleVector = Vector3(pulse, pulse, pulse)
+            }
+        }
+    }
+
+    /** The carved bearing shortcut, or null on legacy maps without one. */
+    private val bearing: MazeBearingWall? by lazy {
+        geometry.layout.bearingPassageKey?.let { key ->
+            val passage = geometry.passageByKey(key)
+            MazeBearingWall(passage.first, passage.second,
+                MazeBearingWall.solidNeighbour(geometry.layout, passage) ?: passage.first)
+        }
+    }
+
+    /** Build the bearing panel over the layout's carved shortcut edge. */
+    fun ensureBearingPanel() {
+        val bearing = bearing ?: return
+        if (bearingPanels.containsKey(bearing.passageKey)) return
+        val passage = geometry.passageByKey(bearing.passageKey)
+        val centre = geometry.passageCenter(passage)
+        val alongX = geometry.passageAlongX(passage)
+        val size = if (alongX) Vector3(2f, heightProfile.wallHeight, 0.16f)
+            else Vector3(0.16f, heightProfile.wallHeight, 2f)
+        val position = Vector3(centre.x, heightProfile.wallCenterY, centre.z)
+        val panel = addBox(contentRoot, "bearing_panel_${bearing.a.col}_${bearing.a.row}",
+            size, position, Color4(0.42f, 0.44f, 0.42f, 1f))
+        val hub = addBox(panel, "bearing_hub", Vector3(0.34f, 0.34f, 0.22f),
+            Vector3(0f, 0.18f, 0f), Color4(0.86f, 0.7f, 0.32f, 1f))
+        addBox(hub, "bearing_handle", Vector3(0.5f, 0.08f, 0.1f), Vector3(0f, 0f, 0.16f),
+            Color4(0.95f, 0.8f, 0.4f, 1f))
+        bearingPanels[bearing.passageKey] = panel
+    }
+
+    /** Collapse the bearing panel once its shortcut is shoved open. */
+    fun collapseBearingPanel() {
+        bearingPanels.values.forEach { it.enabled = false }
     }
 
     var worldYaw: Quat? = null
@@ -575,6 +629,15 @@ class MazeScene private constructor(
     private var disposed = false
     private var collectedStars: Set<String> = emptySet()
     private var trail: Set<MazeCell> = emptySet()
+    private var bearingOpen = false
+
+    /** Replay the carved bearing panel state onto a freshly built layer. */
+    private fun syncBearingPanels() {
+        layers.values.forEach { scene ->
+            scene.ensureBearingPanel()
+            if (bearingOpen) scene.collapseBearingPanel()
+        }
+    }
 
     fun setTrail(next: Set<MazeCell>) {
         trail = next
@@ -689,6 +752,7 @@ class MazeScene private constructor(
         scene.setCollectedStars(collectedStars)
         scene.showTrail(trail)
         scene.setCrossLayerState(linkStates, discoveredHints)
+        syncBearingPanels()
         Log.i(SCENE_TAG, "layer_visual_ready layer=$layer build_ms=${SystemClock.elapsedRealtime() - buildStarted} resident_layers=${layers.size}")
     }
 
@@ -726,6 +790,7 @@ class MazeScene private constructor(
         created.setCollectedStars(collectedStars)
         created.showTrail(trail)
         created.setCrossLayerState(linkStates, discoveredHints)
+        syncBearingPanels()
         val scan = created.startScan(player)
         switchAnchor = player
         created.root.enabled = true
@@ -770,6 +835,24 @@ class MazeScene private constructor(
     fun placeForPlayer(physicalX: Float, physicalZ: Float, virtual: MazePoint) {
         activeScene().placeForPlayer(physicalX, physicalZ, virtual)
         mistTransform?.position = Vector3(physicalX, 0f, physicalZ)
+    }
+
+    private var glowClock = 0f
+
+    /** Advance the star glow pulse once per frame. */
+    fun tickGlow(deltaSeconds: Float) {
+        glowClock += deltaSeconds
+        if (glowClock < 0.05f) return
+        glowClock = 0f
+        activeScene().animateGlow(0.1f)
+    }
+
+    /** Collapse the bearing panel in every layer once the shortcut is shoved open. */
+    fun setBearingOpen(open: Boolean) {
+        bearingOpen = open
+        layers.values.forEach { scene ->
+            if (open) scene.collapseBearingPanel() else scene.ensureBearingPanel()
+        }
     }
 
     fun setGates(g1Open: Float, leftOpen: Float, rightOpen: Float, g3Open: Float) {
@@ -1169,6 +1252,37 @@ private fun addTexturedWall(
     val crop = WallTextureCrop.forHeight(size.y)
     val tile = MazeSurfaceTile(name, size, position, Color4.WHITE, texture, alongZ = size.z > size.x, wallCrop = crop)
     return MazeSurfaceResources().use { resources -> resources.attach(root, tile) }
+}
+
+/** Four crossed additive-ish light planes that pulse around an uncollected star. */
+private fun addStarGlow(parent: Entity, id: String, cell: MazeCell): Entity {
+    val violet = Color4(0.78f, 0.5f, 1f, 1f)
+    val glint = Color4(0.9f, 0.78f, 1f, 1f)
+    val glow = Entity().apply { setName("star_glow_$id") }
+    parent.addChild(glow)
+    addGlowPlane(glow, "glow_a", Vector3(0.5f, 0.5f, 0.05f), violet)
+    addGlowPlane(glow, "glow_b", Vector3(0.05f, 0.5f, 0.5f), violet)
+    addGlowPlane(glow, "glow_c", Vector3(0.32f, 0.05f, 0.05f), glint)
+    addGlowPlane(glow, "glow_d", Vector3(0.05f, 0.32f, 0.05f), glint)
+    glow.components[TransformComponent::class.java]?.apply {
+        position = Vector3(cell.center.x, 1.12f, cell.center.z)
+        setQuaternion(Quat(Vector3(0f, 1f, 0f), 0f))
+    }
+    return glow
+}
+
+private fun addGlowPlane(parent: Entity, name: String, size: Vector3, color: Color4) {
+    val mesh = MeshResource.createBox(size)
+    val material = UnlitMaterial.create(BlendingMode.TRANSPARENT)
+    try {
+        material.setBaseColor(color)
+        material.setOpacity(0.5f)
+        material.setDepthWrite(false)
+        attachBox(parent, name, Vector3(0f, 0f, 0f), mesh, material)
+    } finally {
+        material.close()
+        mesh.close()
+    }
 }
 
 private inline fun forFloorTile(

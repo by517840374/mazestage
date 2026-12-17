@@ -216,6 +216,7 @@ class MazeProgressStore(context: Context) {
         put("linkStates", encodeStrings(level.checkpoint.linkStates))
         put("discoveredHints", encodeStrings(level.checkpoint.discoveredHints))
         put("openedLayerEffects", encodeStrings(level.checkpoint.openedLayerEffects))
+        put("bearingOpen", level.checkpoint.bearingOpen)
         put("safeCellId", level.safeCellId)
         put("visitedCells", encodeStrings(level.visitedCells))
         put("routeCells", encodeStrings(level.routeCells))
@@ -275,6 +276,7 @@ class MazeProgressStore(context: Context) {
             json.optJSONArray("linkStates")?.strings().orEmpty(),
             json.optJSONArray("discoveredHints")?.strings().orEmpty(),
             json.optJSONArray("openedLayerEffects")?.strings().orEmpty(),
+            bearingOpen = json.optBoolean("bearingOpen", false),
         ),
         safeCellId = json.getString("safeCellId"),
         visitedCells = json.getJSONArray("visitedCells").strings(),

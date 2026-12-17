@@ -16,6 +16,15 @@ A03、A04、A05 带内嵌贴图，A06 只有材质颜色。A06 有 11462 个三�
 
 开发机按下文的 TRIPO_API_KEY 环境变量约定配置。恢复接入时，先在开发机验证官方服务可达并只读查询账户状态。不要把密钥放入源码或 APK，也不要用创建付费模型任务来验证连通性。
 
+### Tripo API v3 接入现状（2026-12-17）
+
+- Base URL 已迁移为 `https://openapi.tripo3d.ai/v3`，旧文档里的 `https://api.tripo3d.ai/v2/openapi` 已停用；脚本端点按 v3 重写，官方迁移说明见 developers.tripo3d.ai 的「v2 至 v3 迁移」。
+- 认证仍是请求头 `Authorization: Bearer {api_key}`，但 v3 只认 `tsk_` 开头的 secret key；`tcli_` 开头的是 Tripo CLI 的 client_id，不能直接当 API Key 用（会报 401 "Invalid API key"）。
+- 只读连通性验证用 `GET /v3/account/balance`：`curl.exe -s https://openapi.tripo3d.ai/v3/account/balance -H "Authorization: Bearer $env:TRIPO_API_KEY"`，不消耗 credits。
+- 2026-12-17 已验证：环境变量 `TRIPO_API_KEY`（用户级）存 `tsk_` key，balance 返回 200，余额 $42.50（4250 credits，无冻结）。
+- 若账号配 `tripo-cli` 使用，还需设置对应的 `TRIPO_REGION`（`ov` 国际站或 `cn` 中国站）；直接设 `TRIPO_API_KEY` 不会自动探测区域。
+- 2026-12-01 起控制台以 USD 显示价格（1 credit = $0.01），余额价值不变，上文 credits 估算口径仍然适用。
+
 以下为 2026-11-24 的历史记录，模型参数与积分以实际提交前官方报价为准。
 
 ## 下班后继续的未完成项

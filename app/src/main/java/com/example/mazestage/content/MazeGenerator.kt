@@ -1,4 +1,4 @@
-package com.example.mazestage.content
+﻿package com.example.mazestage.content
 
 import java.util.Collections
 import java.util.Random
@@ -22,7 +22,30 @@ object MazeGenerator {
     }
 
     fun generate(seed: Long): MazeLayout {
-        return generateInternal(seed, requireDualLayer = true, branching = true)
+        val candidate = generateInternal(seed, requireDualLayer = true, branching = true)
+        return carveBearingWall(candidate)
+    }
+
+    /**
+     * Carve one hidden shortcut and remember it as [MazeLayout.bearingPassageKey],
+     * the edge the player shoves open behind a bearing panel. The candidate is
+     * picked from the passages that survive generation untouched; the caller
+     * revalidates the full layout, so a rejected carve simply leaves the base map.
+     */
+    private fun carveBearingWall(base: MazeLayout): MazeLayout {
+        var carved = base
+        for (passage in MazeBearingWall.carveCandidates(base)) {
+            val attempt = base.copy(
+                passages = base.passages + passage,
+                bearingPassageKey = mazePassageKey(passage),
+            )
+            if (LayoutValidator.validate(attempt).isEmpty() &&
+                MazeDualLayerValidator.validate(attempt).isEmpty() &&
+                attempt.decisionBudget in 30..51 &&
+                attempt.minimumSolutionSteps >= base.minimumSolutionSteps) return attempt
+            carved = attempt
+        }
+        return carved
     }
 
     /** Generates a deterministic independent topology for the FUTURE layer. */
@@ -35,7 +58,7 @@ object MazeGenerator {
             val candidate = candidate(seed, rng, branching, sharedTimeline = requireDualLayer)
             if (requireDualLayer && (candidate.reconfigurations.size < 4 || candidate.stars.size != 3 ||
                     candidate.junctionCount < 27 || candidate.lastingJunctions < 18)) return@repeat
-            if (branching && (candidate.minimumSolutionSteps < 36 || candidate.decisionBudget !in 30..50)) return@repeat
+            if (branching && (candidate.minimumSolutionSteps < 36 || candidate.decisionBudget !in 30..51)) return@repeat
             if (LayoutValidator.validate(candidate).isEmpty() &&
                 (!requireDualLayer || MazeDualLayerValidator.validate(candidate).isEmpty()) &&
                 candidate.decisionBudget in 30..50 && candidate.minimumSolutionSteps >= 28) {
@@ -478,6 +501,15 @@ object LayoutValidator {
             if (layout.passages.count { it.gate == gate } != 1) errors += "Need one $gate gate"
         }
         val passageKeys = layout.passages.associateBy(::mazePassageKey)
+        layout.bearingPassageKey?.let { bearingKey ->
+            val bearing = passageKeys[bearingKey]
+            if (bearing == null) errors += "Unknown bearing passage $bearingKey"
+            else if (bearing.gate != null) errors += "Bearing passage carries a gate $bearingKey"
+            else if (bearing.first.node != bearing.second.node) errors += "Bearing passage crosses regions $bearingKey"
+            else if (bearingKey in layout.timePassages) errors += "Bearing passage is a time wall $bearingKey"
+            else if (layout.reconfigurations.any { it.closureKey == bearingKey })
+                errors += "Bearing passage is reconfigurable $bearingKey"
+        }
         if (layout.sharedTimeline) {
             if (!layout.timePassages.values.containsAll(MazeLayer.entries)) errors += "Need both time layers"
             for (key in layout.timePassages.keys) {

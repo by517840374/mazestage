@@ -34,6 +34,8 @@ data class MazeLayout(
     val branching: Boolean = false,
     val timePassages: Map<String, MazeLayer> = emptyMap(),
     val stars: List<MazeCell> = emptyList(),
+    /** The one interior shortcut the generator carves, closed behind a bearing panel. */
+    val bearingPassageKey: String? = null,
 ) {
     val sharedTimeline get() = timePassages.isNotEmpty()
     val triggerCenters: Map<MazeTrigger, MazePoint> get() = triggerCells.mapValues { it.value.center }
@@ -159,6 +161,8 @@ data class MazeLayout(
             append(reconfigurations.joinToString(";") {
                 "${it.id}~${it.triggerCellId}~${it.closureKey}"
             })
+            append('|')
+            append(bearingPassageKey.orEmpty())
         }
     }
 
@@ -198,7 +202,8 @@ object MazeLayoutCodec {
         } else ""
         val stars = if (layout.stars.isEmpty()) "" else
             "\"stars\":${array(layout.stars.map(MazeLogicalCells::cellKey))},"
-        val variant = stars + timeline + if (layout.branching) "\"branching\":1," else ""
+        val bearing = layout.bearingPassageKey?.let { "\"bearing\":[\"$it\"]," } ?: ""
+        val variant = stars + timeline + bearing + if (layout.branching) "\"branching\":1," else ""
         return "{\"v\":1,${variant}\"seed\":${layout.seed},\"cells\":$cells,\"passages\":$passages," +
             "\"triggers\":$triggers,\"safe\":$safe,\"entrance\":$entrance," +
             "\"reconfigurations\":$reconfigurations}"
@@ -212,7 +217,7 @@ object MazeLayoutCodec {
             val body = Regex("\\\"$key\\\"\\s*:\\s*\\[(.*?)]", RegexOption.DOT_MATCHES_ALL)
                 .find(json)?.groupValues?.get(1) ?: error("Missing $key")
             require(body.all { it.isLetterOrDigit() || it in "_.,\"-+ E\n\r\t" ||
-                (key == "timePassages" && it in ":~") }) { "Bad $key" }
+                it == '[' || it == ':' || (key == "timePassages" && it in ":~") }) { "Bad $key: [$body]" }
             return Regex("\"([^\"]*)\"").findAll(body).map { it.groupValues[1] }.toList()
         }
         require(number("v") == 1L) { "Unsupported layout snapshot version" }
@@ -267,10 +272,13 @@ object MazeLayoutCodec {
         val stars = if ("\"stars\"" in json) strings("stars").map { id ->
             byGrid.getValue(id.substringBefore(',').toInt() to id.substringAfter(',').toInt())
         } else emptyList()
+        val bearingPassageKey = if (Regex("\"bearing\"\\s*:").containsMatchIn(json)) {
+            strings("bearing").singleOrNull()?.takeIf { it.isNotEmpty() }
+        } else null
         return LayoutValidator.requireValid(
             MazeLayout(number("seed"), cells, passages, triggers, safe, entrance, reconfigurations,
                 branching = "\"branching\"" in json && number("branching") == 1L, timePassages = timePassages,
-                stars = stars),
+                stars = stars, bearingPassageKey = bearingPassageKey),
         )
     }
 }
