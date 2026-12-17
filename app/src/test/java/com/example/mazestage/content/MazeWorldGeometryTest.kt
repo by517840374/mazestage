@@ -138,6 +138,42 @@ class MazeWorldGeometryTest {
         assertFalse(world.canReach(start, objective, emptySet(), key))
     }
 
+    @Test fun replayAdvancesThroughDoorwayAndTimeWallsWithoutTurningBack() {
+        val base = MazeGenerator.generate(709L)
+        for (side in EntranceSide.entries) {
+            val layout = base.copy(entrance = entranceFor(base.safeCells.getValue(MazeNode.S), side))
+            val worlds = MazeLayer.entries.associateWith { MazeWorldGeometry(layout, it) }
+            var world = worlds.getValue(MazeLayer.NOW)
+            var player = layout.entrance.spawn
+            var frame = 0
+            for (state in MazeState.entries) {
+                val trigger = MazeGraph.nextObjective(state)
+                val target = world.triggerCenters.getValue(trigger)
+                val edges = MazeGraph.openEdges(state)
+                while (!world.triggerInside(trigger, player)) {
+                    assertTrue("Replay stalled at $side $trigger $player", ++frame < 5000)
+                    val path = world.debugPath(player, target, edges, planAcrossTime = true)
+                    val waypoint = requireNotNull(world.debugWaypoint(player, path))
+                    if (!world.isWalkable(waypoint, edges)) {
+                        val other = worlds.getValue(world.layer.toggled())
+                        assertEquals(player, MazeLayerMapping.destination(world, other, player, edges))
+                        world = other
+                        continue
+                    }
+                    val dx = waypoint.x - player.x
+                    val dz = waypoint.z - player.z
+                    val step = if (frame % 2 == 0) 0.08f else 0.027f
+                    val scale = minOf(1f, step / kotlin.math.hypot(dx, dz))
+                    val next = world.move(player, dx * scale, dz * scale, edges)
+                    if (state == MazeState.T0 && player.z > layout.entrance.doorway.z - 1f) {
+                        assertTrue("Replay reversed at $player toward $waypoint", next.z <= player.z)
+                    }
+                    player = next
+                }
+            }
+        }
+    }
+
     @Test fun debugPathUsesTheSameCollisionGraphForEveryCoreObjective() {
         for (seed in 0L until 64L) {
             val world = MazeWorldGeometry(MazeGenerator.generate(seed))

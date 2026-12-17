@@ -69,6 +69,7 @@ internal class MazeSession(
     private val savePace: (WalkPace) -> Unit = {},
     futureGeometry: MazeWorldGeometry? = null,
     enableCrossLayerEffects: Boolean = true,
+    private val audio: MazeAudioController? = null,
 ) {
     private val crossLayerEffectsEnabled = enableCrossLayerEffects
     private val layerGeometries: Map<MazeLayer, MazeWorldGeometry> = mapOf(
@@ -169,11 +170,13 @@ internal class MazeSession(
         val mappedPoint = MazeLayerMapping.destination(geometry, nextGeometry, player, edges)
         if (mappedPoint == null) {
             switchBlockedByWall = true
+            audio?.play(MazeCue.BLOCKED)
             Log.i(TAG, "layer_switch_blocked target=$nextLayer reason=wall")
             return false
         }
         layerSwitchInProgress = true
         return try {
+            audio?.changeLayer(nextLayer)
             scene.setActiveLayerBatched(nextLayer, mappedPoint, physical, latestHeadsetRotation)
             activeLayer = nextLayer
             geometry = nextGeometry
@@ -187,6 +190,9 @@ internal class MazeSession(
             persist()
             Log.i(TAG, "layer_switched layer=$activeLayer revision=$layerRevision player=${player.x},${player.z} switches=$layerSwitchCount")
             true
+        } catch (failure: Exception) {
+            audio?.changeLayer(activeLayer, withCue = false)
+            throw failure
         } finally {
             layerSwitchInProgress = false
         }
@@ -285,7 +291,14 @@ internal class MazeSession(
         )
         val dx = physicalLocal.x + stickDelta.x
         val dz = physicalLocal.z + stickDelta.z
+        val previousPoint = player
         player = geometry.move(player, dx, dz, openEdgesNow())
+        // Only count virtual motion that survived sliding/collision on each axis.
+        if (stickDelta.x != 0f || stickDelta.z != 0f) {
+            val movedX = (player.x - previousPoint.x).coerceIn(minOf(0f, stickDelta.x), maxOf(0f, stickDelta.x))
+            val movedZ = (player.z - previousPoint.z).coerceIn(minOf(0f, stickDelta.z), maxOf(0f, stickDelta.z))
+            audio?.walk(sqrt(movedX * movedX + movedZ * movedZ))
+        }
         processPlayerSample(currentPhysical, headsetRotation, nowMs, deltaSeconds)
     }
 
@@ -316,17 +329,16 @@ internal class MazeSession(
         val targetTrigger = MazeGraph.nextObjective(model.state)
         val target = geometry.triggerCenters.getValue(targetTrigger)
         val path = geometry.debugPath(player, target, openEdgesNow(), planAcrossTime = true)
-        // A cell-centre route begins with the cell we are already in. Do not
-        // steer back to that centre after a collision has left us near a wall;
-        // advance to the next passage centre instead.
-        val skipCurrentCell = if (geometry.entrance.approachBounds.contains(player)) 0 else 1
-        val waypoint = path.drop(skipCurrentCell).firstOrNull { distanceSquared(player, it) > 0.09f } ?: target
+        val waypoint = geometry.debugWaypoint(player, path)
+        if (waypoint == null) {
+            Log.w(TAG, "debug_replay_path_empty target=$targetTrigger state=${model.state} player=${player.x},${player.z}")
+            stopDebugReplay()
+            return debugReplayStatus("回放暂停，当前路线不可达")
+        }
         if (transition == null && geometry.layout.sharedTimeline && !geometry.isWalkable(waypoint, openEdgesNow())) {
             if (switchLayer(replay = true)) return debugReplayStatus("切换时间层")
         }
-        if (path.isEmpty()) {
-            Log.w(TAG, "debug_replay_path_empty target=$targetTrigger state=${model.state} player=${player.x},${player.z}")
-        } else if (replay.steps % 60 == 0) {
+        if (replay.steps % 60 == 0) {
             Log.i(TAG, "debug_replay_progress target=$targetTrigger path=${path.size} waypoint=${waypoint.x},${waypoint.z} player=${player.x},${player.z}")
         }
         val dx = waypoint.x - player.x
@@ -365,9 +377,11 @@ internal class MazeSession(
     /** Feed synthetic movement through the same collision and trigger code. */
     private fun debugInjectMovement(dx: Float, dz: Float, nowMs: Long) {
         if (model.completed) return
+        val previousPoint = player
         player = geometry.move(player, dx, dz, openEdgesNow())
-        val identity = Quat(Vector3(0f, 1f, 0f), 0f)
-        processPlayerSample(MazePoint(0f, 0f), identity, nowMs, DEBUG_REPLAY_FRAME_MS / 1000f)
+        audio?.walk(sqrt(distanceSquared(previousPoint, player)))
+        val rotation = latestHeadsetRotation ?: Quat(Vector3(0f, 1f, 0f), 0f)
+        processPlayerSample(physical ?: MazePoint(0f, 0f), rotation, nowMs, DEBUG_REPLAY_FRAME_MS / 1000f)
     }
 
     private fun processPlayerSample(
@@ -398,12 +412,14 @@ internal class MazeSession(
             when (event) {
                 is MazeEvent.Requested -> startTransition(event.transition)
                 is MazeEvent.Committed -> {
+                    audio?.play(MazeCue.KEY)
                     scene.applyState(model.state)
                     activateCrossLayerLinks(event.transition.trigger)
                     persist()
                     Log.i(TAG, "transition_committed trigger=${event.transition.trigger} from=${event.transition.from} to=${event.transition.to} player=${player.x},${player.z}")
                 }
                 MazeEvent.Completed -> {
+                    audio?.play(MazeCue.COMPLETE)
                     onCompleted(progressSnapshot())
                     scene.showCompletedRoute(routeCells)
                     Log.i(TAG, "exit_reached player=${player.x},${player.z} state=${model.state}")
@@ -423,6 +439,7 @@ internal class MazeSession(
         visitedCells += entry.key
         if (entry.gridId in starIds && collectedStars.add(entry.gridId)) {
             scene.setCollectedStars(collectedStars)
+            audio?.play(if (collectedStarCount == 3) MazeCue.ALL_STARS else MazeCue.STAR)
             Log.i(TAG, "star_collected layer=$activeLayer count=$collectedStarCount")
         }
         routeCells += entry.key
@@ -447,6 +464,8 @@ internal class MazeSession(
         val needsNewLayer = activeLayer != MazeLayer.NOW
         layerSwitchInProgress = needsNewLayer
         return try {
+            audio?.stopEffects()
+            audio?.changeLayer(MazeLayer.NOW, withCue = false)
             model.reset()
             transition = null
             phase = null
@@ -491,6 +510,8 @@ internal class MazeSession(
 
     private fun startTransition(request: MazeTransition) {
         transition = request
+        audio?.play(MazeCue.PRESS)
+        audio?.play(if (request.trigger == MazeTrigger.P2) MazeCue.WALL else MazeCue.GATE)
         phase = if (request.trigger == MazeTrigger.P2) MotionPhase.OPEN_TARGET else MotionPhase.OPEN_GATE
         Log.i(TAG, "transition_requested trigger=${request.trigger} from=${request.from} to=${request.to} player=${player.x},${player.z}")
     }
@@ -508,7 +529,10 @@ internal class MazeSession(
                     phase = MotionPhase.ABORT_WAIT_SAFE
                 } else {
                     setTargetOpen(current, min(1f, targetOpen(current) + dt / WALL_SECONDS))
-                    if (targetOpen(current) >= 1f) phase = MotionPhase.CLOSE_SOURCE
+                    if (targetOpen(current) >= 1f) {
+                        phase = MotionPhase.CLOSE_SOURCE
+                        audio?.play(MazeCue.WALL)
+                    }
                 }
             }
             MotionPhase.CLOSE_SOURCE -> {
@@ -536,6 +560,7 @@ internal class MazeSession(
                     setTargetOpen(current, (targetOpen(current) - dt / WALL_SECONDS).coerceAtLeast(0f))
                     if (targetOpen(current) <= 0f) {
                         model.cancelPending()
+                        audio?.play(MazeCue.BLOCKED)
                         transition = null
                         phase = null
                         Log.i(TAG, "transition_cancelled trigger=P2 state=${model.state} player=${player.x},${player.z}")
@@ -560,6 +585,7 @@ internal class MazeSession(
         transition = null
         phase = null
         scene.applyState(model.state)
+        audio?.play(if (committed.transition.trigger == MazeTrigger.P3) MazeCue.EXIT else MazeCue.LOCK)
         activateCrossLayerLinks(committed.transition.trigger)
         persist()
         Log.i(TAG, "transition_committed trigger=${committed.transition.trigger} from=${committed.transition.from} to=${committed.transition.to} player=${player.x},${player.z}")
@@ -650,6 +676,7 @@ internal class MazeSession(
                 .forEach { openedLayerEffects += it.effectId }
             syncPassageWalls()
             scene.setCrossLayerState(activeLinkStates, discoveredHints)
+            audio?.play(MazeCue.HINT)
             if (saveImmediately) persist()
             Log.i(TAG, "cross_layer_hints_discovered hints=$discoveredHints")
         }
@@ -697,6 +724,10 @@ internal class MazeSession(
             activeDynamicClosures += change.id
             readyReconfigurations.remove(change.id)
             observedReconfigurationCount += 1
+            if (closesPassage && forwardLength > 0.001f) {
+                val right = (localForward.x * toChangeZ - localForward.z * toChangeX) / (distance * forwardLength)
+                audio?.play(MazeCue.WALL, volume = 0.48f, pan = right.coerceIn(-0.7f, 0.7f))
+            }
             syncPassageWalls()
             persist()
             Log.i(TAG, "hidden_reconfiguration_committed id=${change.id} closure=${change.closureKey} observed=$observedReconfigurationCount weighted=${decisionStats.weightedDecisionCount}")

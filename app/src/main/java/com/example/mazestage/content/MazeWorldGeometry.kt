@@ -32,6 +32,33 @@ class MazeWorldGeometry(
 
     internal fun nearTimeWall(point: MazePoint): Boolean = timeWalls.any { distanceSquared(point, it) < 2.25f }
 
+    /**
+     * The wall behind each cell when that edge is solid. A prop parked in a dead
+     * end uses it to sit against the wall instead of in the middle of the cell,
+     * which keeps the walkable centre of the cell clear.
+     */
+    val wallRunByCell: Map<MazeCell, MazeWallRun> by lazy {
+        wallRuns.flatMap { run ->
+            val segments = run.length.toInt() / 2
+            val firstCol = (run.center.x / 2f) + 4f
+            val firstRow = -(run.center.z / 2f)
+            (0 until segments).map { step ->
+                val cell = if (run.alongX) {
+                    MazeCell((firstCol + step).toInt(), firstRow.toInt(), MazeNode.S)
+                } else {
+                    MazeCell(firstCol.toInt(), (firstRow + step).toInt(), MazeNode.S)
+                }
+                cell to run
+            }
+        }.toMap()
+    }
+
+    /** True when the cell edge towards [direction] is a wall rather than a passage. */
+    fun solidEdge(cell: MazeCell, direction: MazeDirection): Boolean {
+        return cellsByGrid[(cell.col + direction.dx) to (cell.row + direction.dz)]
+            ?.let { other -> (cell to other) in connected } != true
+    }
+
     private data class Rect(val minX: Float, val maxX: Float, val minZ: Float, val maxZ: Float) {
         fun contains(point: MazePoint) = point.x in minX..maxX && point.z in minZ..maxZ
         fun inset(amount: Float) = Rect(minX + amount, maxX - amount, minZ + amount, maxZ - amount)
@@ -212,6 +239,16 @@ class MazeWorldGeometry(
         return false
     }
 
+    internal fun debugWaypoint(start: MazePoint, path: List<MazePoint>): MazePoint? {
+        val first = path.firstOrNull() ?: return null
+        val reachedFirst = if (first == entrance.doorway) {
+            start.z <= entrance.doorway.z
+        } else {
+            cellAt(start)?.center == first
+        }
+        return if (reachedFirst && path.size > 1) path[1] else first
+    }
+
     /**
      * Returns a cell-centre route for debug tooling. This deliberately uses
      * the same gate, dynamic-closure and cross-layer effect predicate as
@@ -307,7 +344,33 @@ class MazeWorldGeometry(
 
     /** Every blocked cell edge is a wall, except the one visible entrance from the forecourt. */
     val wallRuns: List<MazeWallRun> by lazy {
-        data class UnitWall(val alongX: Boolean, val fixed: Int, val segment: Int)
+        val units = wallUnitsOf(cells, connected)
+        units.groupBy { it.alongX to it.fixed }.flatMap { (key, walls) ->
+            consecutiveRuns(walls.map { it.segment }.sorted()).map { range ->
+                val length = range.count() * 2f
+                if (key.first) {
+                    MazeWallRun(
+                        MazePoint(((range.first + range.last) / 2f - 4f) * 2f, -key.second.toFloat()),
+                        length, true,
+                    )
+                } else {
+                    MazeWallRun(
+                        MazePoint(key.second.toFloat() - 8f, -(range.first + range.last).toFloat()),
+                        length, false,
+                    )
+                }
+            }
+        }
+    }
+
+    /** One blocked cell edge. [fixed] is the wall plane in metres, [segment] the cell column or row. */
+    private data class UnitWall(val alongX: Boolean, val fixed: Int, val segment: Int)
+
+    /** Every blocked cell edge is a wall, except the one visible entrance from the forecourt. */
+    private fun wallUnitsOf(
+        cells: List<MazeCell>,
+        connected: Set<Pair<MazeCell, MazeCell>>,
+    ): List<UnitWall> {
         val startCell = layout.safeCells.getValue(MazeNode.S)
         val doorway = entrance.doorway
         val units = buildSet {
@@ -325,22 +388,7 @@ class MazeWorldGeometry(
                 if (blocked(1, 0)) add(UnitWall(false, cell.col * 2 + 1, cell.row))
             }
         }
-        units.groupBy { it.alongX to it.fixed }.flatMap { (key, walls) ->
-            consecutiveRuns(walls.map { it.segment }.sorted()).map { range ->
-                val length = range.count() * 2f
-                if (key.first) {
-                    MazeWallRun(
-                        MazePoint(((range.first + range.last) / 2f - 4f) * 2f, -key.second.toFloat()),
-                        length, true,
-                    )
-                } else {
-                    MazeWallRun(
-                        MazePoint(key.second.toFloat() - 8f, -(range.first + range.last).toFloat()),
-                        length, false,
-                    )
-                }
-            }
-        }
+        return units.toList()
     }
 
     private fun consecutiveRuns(values: List<Int>): List<IntRange> {
