@@ -1,0 +1,77 @@
+{
+  "date": "2026-12-17",
+  "tool": "Rings gemini-music-generate",
+  "terms": "https://ai.google.dev/gemini-api/terms",
+  "output_directory": "app/src/main/res/raw",
+  "sources": {
+    "crystal": {
+      "task_id": "tpub_f2f66919c95948df",
+      "source_sha256": "6217afffe94d74d1088b2ec7ee8fee394aae73352dbc489b6da40caf3a3461b0",
+      "request": {
+        "model": "lyria-3-clip-preview",
+        "instrumental": true,
+        "prompt": "Audio game sound effects sample pack, 30 seconds of isolated delicate crystal chimes, tiny tuned glass bell taps, celestial harp harmonics, short ascending sparkling two-note rewards in D major. One distinct little sound at a time with long absolute silent gaps of two seconds between each. Several isolated magical reverse swells. Pristine dry transients and short natural decay to silence. Instrumental sound design for interactive objects.",
+        "negative_prompt": "vocals, speech, lyrics, beat, song structure, harsh treble, sub bass, vinyl, hiss, static, noise floor, broadband noise, percussion loops, pop music"
+      },
+      "used_in": [
+        "maze_lock.ogg",
+        "maze_star.ogg",
+        "maze_key.ogg",
+        "maze_hint.ogg",
+        "maze_to_now.ogg",
+        "maze_to_future.ogg",
+        "maze_exit.ogg",
+        "maze_complete.ogg"
+      ]
+    },
+    "future": {
+      "task_id": "tpub_2a973f1cd94f4eb4",
+      "source_sha256": "c55dcde2f3e12af57c4dae38cdfe5eefdde4b0c248a70fdbc599de36fc0497c6",
+      "request": {
+        "model": "lyria-3-clip-preview",
+        "instrumental": true,
+        "prompt": "Minimal 30 second seamless ambient sound design for a calm futuristic ceramic chamber. Barely audible soft pure glass harmonic resonance in D and A, sparse distant glints of crystalline sine tones, very long negative spaces, low intensity all the way through, identical start and end, clean stillness. Instrumental.",
+        "negative_prompt": "vocals, speech, lyrics, beat, song structure, harsh treble, sub bass, vinyl, hiss, static, noise floor, broadband noise, percussion loops, pop music"
+      },
+      "used_in": [
+        "maze_ambient_future.ogg",
+        "maze_all_stars.ogg",
+        "maze_to_future.ogg"
+      ]
+    },
+    "mechanism": {
+      "task_id": "tpub_47441ba66d7643bb",
+      "source_sha256": "687c48942cdc50ad0fea7c2f2181ebae22021539deff1c6d3b806447f1135f3a",
+      "request": {
+        "model": "lyria-3-clip-preview",
+        "instrumental": true,
+        "prompt": "30 second pack of isolated quiet percussion hits for fantasy puzzle game sound design. Solo unusual found percussion, close dry recordings of isolated muted heavy stone knocks, hollow wooden clacks, bronze latch clicks, sliding stone grinds, occasional soft metallic impacts. Each individual hit separated by silence for editing. Pristine sound effects with no backing music, no accompaniment. Instrumental.",
+        "negative_prompt": "vocals, speech, lyrics, beat, song structure, harsh treble, sub bass, vinyl, hiss, static, noise floor, broadband noise, percussion loops, pop music"
+      },
+      "used_in": [
+        "maze_press.ogg",
+        "maze_lock.ogg",
+        "maze_gate.ogg",
+        "maze_wall.ogg",
+        "maze_blocked.ogg",
+        "maze_step_now_1.ogg",
+        "maze_step_now_2.ogg",
+        "maze_step_future_1.ogg",
+        "maze_step_future_2.ogg"
+      ]
+    },
+    "now": {
+      "task_id": "tpub_12b9aa8d37d7413c",
+      "source_sha256": "7fa7e645b8d5c5c0426d1ef9bf11e6c05072fa52d4250ad83173ebd4f62e17d1",
+      "request": {
+        "model": "lyria-3-clip-preview",
+        "instrumental": true,
+        "prompt": "30 second extremely sparse ambient soundscape for a quiet ancient stone labyrinth in virtual reality. Pure clean soft reverberating air tones, faint resonant low ceramic bowls in open D and A, only occasional faraway drops on stone, long negative spaces, delicate and still. Barely perceptible background atmosphere, dry clean recording, no sweeping wind. Start and end on the same soft sustained note and intensity. Sound design, instrumental.",
+        "negative_prompt": "vocals, speech, lyrics, beat, song structure, harsh treble, sub bass, vinyl, hiss, static, noise floor, broadband noise, percussion loops, pop music"
+      },
+      "used_in": [
+        "maze_ambient_now.ogg"
+      ]
+    }
+  }
+}

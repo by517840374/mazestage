@@ -26,6 +26,28 @@ internal class MazeControls(private val context: Context) {
     var mistEnabled by mutableStateOf(preferences.getBoolean("distance_mist", true))
         private set
 
+    var muted by mutableStateOf(preferences.getBoolean("muted", false))
+        private set
+    var ambience by mutableStateOf(preferences.getInt("ambience", 1).coerceIn(0, 2))
+        private set
+    var effects by mutableStateOf(preferences.getInt("effects", 2).coerceIn(0, 2))
+        private set
+
+    fun toggleMute() {
+        muted = !muted
+        preferences.edit().putBoolean("muted", muted).apply()
+    }
+
+    fun cycleAmbience() {
+        ambience = (ambience + 1) % 3
+        preferences.edit().putInt("ambience", ambience).apply()
+    }
+
+    fun cycleEffects() {
+        effects = (effects + 1) % 3
+        preferences.edit().putInt("effects", effects).apply()
+    }
+
     fun toggleMist() {
         mistEnabled = !mistEnabled
         preferences.edit().putBoolean("distance_mist", mistEnabled).apply()
