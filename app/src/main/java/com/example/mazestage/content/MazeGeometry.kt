@@ -12,6 +12,15 @@ data class MazePassage(val first: MazeCell, val second: MazeCell, val gate: Maze
 data class MazeWallRun(val center: MazePoint, val length: Float, val alongX: Boolean)
 data class MazeFloorRun(val center: MazePoint, val width: Float)
 
+/** The four sides of a cell, in maze space. Row grows towards -Z. */
+enum class MazeDirection(val alongX: Boolean, val dx: Int, val dz: Int) {
+    NORTH(true, 0, -1),
+    SOUTH(true, 0, 1),
+    WEST(false, -1, 0),
+    EAST(false, 1, 0),
+    ;
+}
+
 /** A hidden, deterministic closure that changes a remote branch after a safe trigger. */
 data class MazeReconfiguration(
     val id: String,

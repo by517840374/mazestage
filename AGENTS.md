@@ -13,3 +13,5 @@
 - 双层核心评审稿见 `docs/dual-layer-core-architecture.md`；继续扩展前先确认其中的因果关系、跨层安全回退和 generatorVersion 兼容边界。
 - 动态重组现按生成顺序 `R1 → R2 → ...` 推进；产品图把动态闭合集合纳入状态，并在每次封路前检查当前目标可达，避免任意事件排列造成状态爆炸。
 - 2026-11-25：`MazeScene.kt` 新增 `MazeHeightProfile` 三档视觉高度：3.2 m（BASELINE）、4.6 m（MONUMENTAL，当前默认）、6.0 m（PERIMETER）。高度只影响墙体/门楣/动态墙/顶部视觉边界，不改变网格碰撞、触发区、路线或双层映射；切换 `MazeHeightProfile.DEFAULT` 后重建即可比较。`assembleDebug` 与单测已通过；模拟器进程可启动，但本轮空间截图仍因模拟器空间层未唤醒而全黑，未把它当成视觉通过证据。
+- 2026-12-17：`MazeTriggerProps` 接管关内四个 Tripo 道具。A03 记忆钥匙挂 K 触发格，A04 时空碎片替代三颗程序化紫星，A05 跨时空提示碑立在 FUTURE 跨层提示格，A06 终点传送装置放 EXIT 触发格。`MazeWorldGeometry.wallRunByCell` 按格子索引背后墙段，道具贴墙并让出格子中心；GLB 缺失或挂载失败时回落到程序化占位体。道具与入口模型一样在 `setActiveLayer` 和 `setActiveLayerBatched` 两条路径重新挂载。生成与替换流程见 `.agents/skills/tripo-asset-pipeline/SKILL.md`。
+- 2026-12-17：入口前庭接入双时空守护者待机动画、半毁石像和完整相位门，双层墙地材质按 A01–A06 概念稿统一，并加入低底噪双层环境声与独立音量控制。Debug 回放修复了入口反复折返造成的画面闪烁。真机 QA 尚未做，本轮只在模拟器验证。

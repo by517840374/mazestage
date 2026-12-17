@@ -6,12 +6,13 @@
 
 ## 探索版 · 第 7 版生成器
 
-参见[本版验收清单和后续路线图](docs/exploration-roadmap.md)。地标与音效、绕圈提示、断桥机关、难度分级、每日同图是后续计划，不是本版已完成的五项功能。
+参见[本版验收清单和后续路线图](docs/exploration-roadmap.md)。入口地标、机关道具、双层墙地材质和双层音效已接入。绕圈提示、断桥机关、难度分级、每日同图列为后续计划。
 
 - 原档案按布局快照续玩，不重排旧图。新档案、下一关和「随机挑战」使用新生成器。随机挑战不写档案、奖励或图鉴，避开已有存档的地图和本次运行最近 32 张挑战图，允许主动重玩。
 - 新图至少有 27 个三岔及以上路口，静态最短解至少 36 步。路口按两层合并后的图计算，并非所有方向同时开放。浅绿色地标记录已探索的普通路口。
 - 入口、钥匙、P3 三个区域的支路各有一颗紫星。两层共用收集进度，从已访问格子恢复。通关得一枚碎片，集齐紫星再加一枚，不重复发放。旧版存档没有紫星时按原奖励结算。
 - 「控制设置」可关闭远雾。4.5 米和 8 米的深度测试透明球壳模拟轻雾，不写深度，不修改碰撞和可达性。不是物理体积雾。
+- 双层墙地贴图按 A01–A06 概念稿统一为青瓷青铜与珍珠银白两套材质。P1、P2、P3 踏板、记忆钥匙、时空碎片、跨时空提示碑和终点传送装置都使用同一套色板。生成与替换流程见 [Tripo 资产管线](.agents/skills/tripo-asset-pipeline/SKILL.md)。
 
 ## Git 与快速开始
 
@@ -50,7 +51,7 @@ pico-cli app launch com.example.mazestage --device $DeviceId
 2026-12-01 最新运行时修复的提交、四次切层计时、通关复测与后续事项见 [运行时修复交接](docs/handoff-20261201-runtime.md)。以下为各阶段的验证记录。
 
 - 2026-11-24：配置 Windows 用户级 JDK 21（Temurin 21.0.13），`testDebugUnitTest assembleDebug` 构建成功；APK 已安装并启动到 `emulator-5554`。通过 PICO CLI Accessibility 进入新用户首关、切换 NOW/FUTURE、保存返回档案并重新进入，空间 FOV 截图已确认入口石门、洁净科技墙和未来青绿色墙体可见；证据见 `evidence/session-entry-spatial.png`、`evidence/session-future-spatial.png` 和 `evidence/session-future-controller-mode.png`。未进入关卡时的全黑截图是模拟器没有唤醒空间层，不代表应用渲染黑屏。模拟器手柄模式已激活，但 SDK 日志报告 `ControllerTrackingProvider: controller tracking provider start failed`，因此左摇杆端到端移动仍待修复/真机验证。
-- 音效方案已保存到 `docs/audio-design-plan.md`：NOW/FUTURE 双环境、机关与远程重组提示、虚拟脚步、通关奖励、事件驱动架构，以及 AI 生成与授权音效库的混合制作策略。当前仅保存设计，尚未接入播放层。
+- 在「控制设置」里可以静音，或分别调整环境声和音效。默认环境为「轻」，音效为「标准」。设为「环境：关」可单独保留机关、收集和脚步声。详见[音效设计与来源](docs/audio-design-plan.md)。
 - 2026-11-24（晚间对照）：在 `YujianFlight_61`（PICO Emulator 6.1.0）上重复安装、启动、创建新用户、进入入口并切换 NOW/FUTURE；空间 FOV 有效，证据见 `evidence/simulator-yujian-future-20261124-r1.png`。该 AVD 同样报告 `SPR-ControllerServiceAPI: initialize failed`，没有产生 `player_moved`/机关/出口事件；因此问题属于当前两套 AVD 的虚拟控制器服务能力，不是 6.2 单一镜像或迷宫碰撞逻辑。测试后已恢复 `MazeStage_62`。
 - 2026-11-25：排查 PICO Emulator 6.2.1 启动后回到卧室的问题。应用实际创建了 `YourStage`（`stageStyle=3`、`immersion=100`），但同时构建 NOW/FUTURE 两套完整渲染实体会触发模拟器低内存回收（约 166 MB RSS、低 swap），并造成主线程跳帧。`MazeScene` 现改为只在首帧创建 NOW，首次切换到 FUTURE 时再创建未来层；可选 4.4 MB GLB 入口装饰暂不在首帧加载，先保留程序化石门。重启 AVD 后进程可稳定存活，日志持续出现 `RenderWatchdog focus=com.example.mazestage`；空间截图仍受模拟器 FOV 预览限制，不能据此判定渲染黑屏。
 - 2026-11-25（资源生命周期补强）：层切换不再长期保留另一层的 disabled 实体。`MazeScene` 现在在切层时销毁旧层视觉树（`destroy(true)`），再通过对应工厂重建目标层；NOW/FUTURE 的布局、checkpoint、机关状态仍由 `MazeSession` 保存，因此不会丢失进度。这样切换后的常驻视觉内存保持单层规模，代价是切回另一层需要重新创建一次视觉实体。
@@ -154,11 +155,13 @@ PICO Emulator 的 W/A/S/D 当前用于平移模拟头显，**不是本应用的�
 
 要切换实验档位，修改 `MazeHeightProfile.DEFAULT` 后重新构建即可。6.0 m 档是高墙压力测试，不建议直接作为最终全图高度；真机确认视野遮挡、天空可见度、舒适度和性能后，再决定是否把高墙只用于外围与英雄地标。
 
-天空球继续使用双面 Unlit 材质，两个天空以原 `celadon_memory_sky.png` 为源图分别调色。场景根保留当前时间层的天空实体。金色踏板、升门和绿色出口标记使用独立材质。迷宫路线见 [行动路径方案](docs/maze-path-design.md)。
+天空球继续使用双面 Unlit 材质，两个天空以原 `celadon_memory_sky.png` 为源图分别调色。场景根保留当前时间层的天空实体。P1、P2、P3 踏板按时间层显示青铜石盘或银白能量环，中央的金色菱形标识机关。迷宫路线见 [行动路径方案](docs/maze-path-design.md)。
 
-Tripo3D Demo 资产先采用 H 系列 `v3.1-20260211` + `smart_low_poly` 的低成本方案；H 标准贴图约 20 credits，智能低模附加 10 credits。首个做旧藤蔓门已生成到 `art/generated/tripo/now_vine_gate_h_weathered.glb`，只作为视觉装饰候选，暂不接管入口碰撞。P2 资产成本约 110 credits，留到最终确认的关键英雄资产；预算和生成记录见 [Tripo 接入评估](docs/next-session-and-tripo-integration.md)。
+入口前庭会随时间层变化。NOW 放置古代守护者和半毁石像，FUTURE 放置银白守护者与完整相位门。守护者使用 Tripo 生成的待机动画。模型在场景纹理预热后异步加载，相位门挂载成功后隐藏备用门框。
 
-当前 Demo 已将该 H 资产复制到 `app/src/main/assets/models/now_vine_gate_h_weathered.glb`。由于 PICO Emulator x86 在首帧解析 4.4 MB GLB 容易触发 ANR/内存回收，当前代码暂不自动加载它，NOW 入口仍显示程序化石门；待接入真正的异步资源管线后再恢复加载。FUTURE 暂不复用 NOW 石门，继续使用程序化蓝紫门框，等待 `future_phase_gate_p2.glb`。资产只负责视觉装饰，不参与碰撞或路线计算；后续用同名 GLB 替换即可迭代外观。由于模型源尺寸约 `1.299 × 2.500 × 2.505 m` 且纵深偏厚，当前保持原比例并避开入口通道，不直接替代程序化碰撞门。
+关内的四个机关道具同样来自 Tripo。记忆钥匙挂在 K 触发格，时空碎片替代三颗程序化紫星，跨时空提示碑立在 FUTURE 层的两处跨层提示格，终点传送装置放在 EXIT 触发格。钥匙和终点装置贴墙摆放，格子中心留给玩家。`MazeTriggerProps` 与入口模型一样由场景持有，切层时重新挂载，GLB 缺失时回落到程序化占位体。
+
+入口模型和机关道具都只负责显示。门洞、机关触发和通行范围由迷宫几何决定。色板、面数预算、GLB 后处理和验证流程见 [Tripo 资产管线](.agents/skills/tripo-asset-pipeline/SKILL.md)，模型来源、移动端处理和历史石门记录见 [Tripo 接入说明](docs/next-session-and-tripo-integration.md)。
 
 ## 种子关卡实现
 
@@ -172,7 +175,7 @@ Tripo3D Demo 资产先采用 H 系列 `v3.1-20260211` + `smart_low_poly` 的低�
 
 ## 下一步
 
-下一轮重点是验证“进入下一关”后的新拓扑、路线回亮可读性，并在真机上复测移动舒适度与性能。当前碰撞仍是水平灰盒约束，尚无完整 3D 胶囊物理、音效或应用内主题切换。已生成 `.pico/accessibility/contract.json`，项目与运行审计均为零错误，但合同目前没有 3D 可操作实体，只覆盖原生 Compose 控件的运行树。
+下一轮重点是验证“进入下一关”后的新拓扑、路线回亮可读性，并在真机上复测移动舒适度与性能。当前碰撞仍是水平灰盒约束，尚无完整 3D 胶囊物理或应用内主题切换。已生成 `.pico/accessibility/contract.json`，项目与运行审计均为零错误，但合同目前没有 3D 可操作实体，只覆盖原生 Compose 控件的运行树。
 
 出发页显示关卡类型和时空墙提示。静态路口数与动态重组的加权和只是设计预算，不等于玩家真正面对的选择次数。见 [方案文档](docs/decision-depth-design.md)。通关后自动回到平面结算页，点「进入下一关」继续游玩，或主动打开「查看空间全图」并通过随头显显示的按钮返回结算。
 

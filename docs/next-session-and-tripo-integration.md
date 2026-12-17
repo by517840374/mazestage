@@ -2,7 +2,17 @@
 
 ## 探索版状态（2026-12-17）
 
-仓库保留了两版 Tripo 石门及历史任务记录。做旧藤蔓门已随 APK 打包，但当前 HomeStage 没有调用 MazeScene.loadDemoGateAssets()。由于之前模拟器解码时出现长时间阻塞，运行时使用程序化门框。不要把下文的历史生成记录当成当前密钥可用或模型已显示的证明。
+运行时使用 `MazeEntranceModels` 管理四个入口 GLB。NOW 加载 `C01-now` 和 `B05-ruin`，FUTURE 加载 `C02-future` 和 `B01-phase-gate`。模型按局复用，切层前从旧场景移除，波纹完成后挂到新场景。当前层守护者在游玩时循环待机，失焦、暂停和切出该层时暂停。相位门挂载成功后才隐藏备用门框。
+
+守护者源模型、绑定和任务记录保存在 `art/generated/tripo/guardian/`。两版守护者各保留 78 根骨骼与待机动作，移动端颜色贴图缩至 1024 像素，法线和材质贴图缩至 512 像素。运行版 GLB 增加材质自发光补偿，改善模拟器里人物偏暗的问题。相位门源模型在 `art/concepts/dual-era-v1/models/`。历史藤蔓石门保存在美术目录。
+
+## 机关道具接入（2026-12-17）
+
+`MazeTriggerProps` 按局持有四个道具 GLB，和入口模型一样在 `setActiveLayer` 与 `setActiveLayerBatched` 两条路径里重新挂载。A03 记忆钥匙挂在 K 触发格并贴墙，A04 时空碎片替代三颗程序化紫星，A05 跨时空提示碑立在 FUTURE 层两处跨层提示格，A06 终点传送装置放在 EXIT 触发格。钥匙与终点装置的可见性沿用 T1 与 T4，碎片按格子收集状态隐藏，提示碑按链接或提示发现状态隐藏。
+
+A03、A04、A05 带内嵌贴图，A06 只有材质颜色。A06 有 11462 个三角面，是场景内最大的一件，放在终点死胡同里不影响其余道具的加载。概念稿与预览图在 `art/concepts/dual-era-v1/`，运行版在 `app/src/main/assets/models/`。
+
+`MazeWorldGeometry` 新增 `wallRunByCell`，按格子索引背后的墙段，道具据此贴墙摆放并让出格子中心。生成和替换流程、色板、面数预算与验证步骤见 [.agents/skills/tripo-asset-pipeline/SKILL.md](../.agents/skills/tripo-asset-pipeline/SKILL.md)。
 
 开发机按下文的 TRIPO_API_KEY 环境变量约定配置。恢复接入时，先在开发机验证官方服务可达并只读查询账户状态。不要把密钥放入源码或 APK，也不要用创建付费模型任务来验证连通性。
 
@@ -109,13 +119,13 @@
 
 建议将插件生成物先保存到：
 
-`outputs/MazeStage/art/generated/tripo/`
+`art/concepts/dual-era-v1/models/`
 
 通过面数、贴图大小、原点/朝向、材质和加载耗时审核后，再复制到：
 
-`outputs/MazeStage/app/src/main/assets/models/`
+`app/src/main/assets/models/`
 
-本项目目前没有已登记的 Tripo 专用 Codex skill；如果后续经常生成资产，可以增加一个项目级 `tripo-asset-pipeline` skill，固定以下约束：只生成 P2/GLB、限制面数、输出清单和许可证、禁止把 Key 写入仓库、生成后运行模型检查。一次性试做不必改全局 skill，使用该文档和官方插件即可。
+项目级 skill `.agents/skills/tripo-asset-pipeline/SKILL.md` 已登记，固定了双时空色板、按资产类型的面数上限、自发光补偿、贴图降采样、资产登记和模拟器验证步骤，以及 Key 只放环境变量的约定。一次性试做可以只用本文档和官方插件。
 
 ## 第一轮生成顺序
 
