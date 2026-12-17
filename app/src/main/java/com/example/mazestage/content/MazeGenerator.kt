@@ -33,7 +33,7 @@ object MazeGenerator {
      * revalidates the full layout, so a rejected carve simply leaves the base map.
      */
     private fun carveBearingWall(base: MazeLayout): MazeLayout {
-        var carved = base
+        val minimumSteps = base.minimumSolutionSteps
         for (passage in MazeBearingWall.carveCandidates(base)) {
             val attempt = base.copy(
                 passages = base.passages + passage,
@@ -42,10 +42,9 @@ object MazeGenerator {
             if (LayoutValidator.validate(attempt).isEmpty() &&
                 MazeDualLayerValidator.validate(attempt).isEmpty() &&
                 attempt.decisionBudget in 30..51 &&
-                attempt.minimumSolutionSteps >= base.minimumSolutionSteps) return attempt
-            carved = attempt
+                attempt.minimumSolutionSteps >= minimumSteps) return attempt
         }
-        return carved
+        return base
     }
 
     /** Generates a deterministic independent topology for the FUTURE layer. */

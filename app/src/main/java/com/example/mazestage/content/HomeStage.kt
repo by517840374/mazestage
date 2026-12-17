@@ -872,11 +872,10 @@ private fun MazeRuntime(
     fun updateHud() {
         runtimeState = session.model.state
         nearTimeWall = guide == null && session.geometry.nearTimeWall(session.player)
-        session.scene.tickGlow(0.5f)
         nearbyInscription = if (session.model.pendingTransition == null) session.nearbyInscription() else null
         val bearing = session.bearing
         val cell = session.geometry.cellAt(session.player)
-        nearBearing = bearing != null && !session.bearingOpen &&
+        nearBearing = bearing != null && !session.model.bearingOpen &&
             cell != null && abs(cell.col - bearing.anchorCell.col) + abs(cell.row - bearing.anchorCell.row) <= 1
         if (guide != null && pendingCommand == null && !debugReplayRunning) {
             guidance = when (session.model.pendingTransition?.trigger) {

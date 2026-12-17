@@ -96,8 +96,6 @@ internal class MazeSession(
         val anchor = MazeBearingWall.solidNeighbour(geometry.layout, passage) ?: return@lazy null
         MazeBearingWall(passage.first, passage.second, anchor)
     }
-    var bearingOpen: Boolean = false
-        private set
     private val routeCells = initialRouteCells.mapTo(mutableListOf()) { MazeRouteCell.parse(it).key }
     private var lastCell: MazeRouteCell? = routeCells.lastOrNull()?.let(MazeRouteCell::parse)
     var pace: WalkPace = initialPace
@@ -175,9 +173,7 @@ internal class MazeSession(
         scene.setGates(g1Open, leftOpen, rightOpen, g3Open)
         scene.applyState(model.state)
         scene.setCrossLayerState(activeLinkStates, discoveredHints)
-        bearingOpen = model.bearingOpen
-        layerGeometries.values.forEach { it.setBearingOpen(bearingOpen) }
-        scene.setBearingOpen(bearingOpen)
+        syncBearing()
         // A checkpoint can place the player directly on P2. Treat that as an
         // occupied trigger until they leave, so restore does not reverse W2.
         for (trigger in MazeTrigger.entries) {
@@ -185,27 +181,20 @@ internal class MazeSession(
         }
     }
 
-    /**
-     * Shove the bearing panel open when the player walks up to its anchor cell.
-     * Returns the anchor cell while the bearing is still closed, so the HUD can
-     * point at it.
-     */
-    private fun updateBearing(): MazeCell? {
-        val shortcut = bearing ?: return null
-        if (model.bearingOpen) {
-            scene.setBearingOpen(true)
-            return null
-        }
-        val cell = geometry.cellAt(player)
-        if (cell != shortcut.anchorCell) return null
+    private fun syncBearing() {
+        layerGeometries.values.forEach { it.setBearingOpen(model.bearingOpen) }
+        scene.setBearingOpen(model.bearingOpen)
+    }
+
+    private fun updateBearing() {
+        if (model.bearingOpen) return
+        val shortcut = bearing ?: return
+        if (geometry.cellAt(player) != shortcut.anchorCell) return
         model.openBearing()
-        bearingOpen = true
-        layerGeometries.values.forEach { it.setBearingOpen(true) }
-        scene.setBearingOpen(true)
+        syncBearing()
         audio?.play(MazeCue.WALL)
         persist()
         Log.i(TAG, "bearing_opened anchor=${shortcut.anchorCell.col},${shortcut.anchorCell.row}")
-        return null
     }
 
     var switchBlockedByWall = false
@@ -290,6 +279,8 @@ internal class MazeSession(
             return
         }
         scene.alignToHeadset(headsetRotation)
+        val deltaSeconds = ((nowMs - lastMs).coerceIn(0L, 50L)) / 1000f
+        scene.tickGlow(deltaSeconds)
         if (!allowMovement) {
             physical = currentPhysical
             lastMs = nowMs
@@ -318,7 +309,6 @@ internal class MazeSession(
             Log.i(TAG, "hmd_tracking_ready physical=${headsetPosition.x},${headsetPosition.y},${headsetPosition.z} player=${player.x},${player.z} state=${model.state}")
             return
         }
-        val deltaSeconds = ((nowMs - lastMs).coerceIn(0L, 50L)) / 1000f
         lastMs = nowMs
         val measuredDx = currentPhysical.x - previous.x
         val measuredDz = currentPhysical.z - previous.z
@@ -522,6 +512,7 @@ internal class MazeSession(
             audio?.stopEffects()
             audio?.changeLayer(MazeLayer.NOW, withCue = false)
             model.reset()
+            syncBearing()
             transition = null
             phase = null
             activeLayer = MazeLayer.NOW
@@ -688,7 +679,6 @@ internal class MazeSession(
                 linkStates = activeLinkStates.toList(),
                 discoveredHints = discoveredHints.toList(),
                 openedLayerEffects = openedLayerEffects.toList(),
-                bearingOpen = model.bearingOpen,
             ),
             safeCellId = safeCellId,
             visitedCells = visitedCells.toList(),

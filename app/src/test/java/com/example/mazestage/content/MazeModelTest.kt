@@ -139,6 +139,18 @@ class MazeModelTest {
     }
 
     @Test
+    fun bearingSurvivesCheckpointAndClosesOnReset() {
+        val maze = MazeModel()
+        maze.openBearing()
+        val restored = MazeModel()
+        restored.restore(maze.checkpoint(MazeNode.S))
+        assertTrue(restored.bearingOpen)
+        restored.reset()
+        assertFalse(restored.bearingOpen)
+        assertFalse(restored.checkpoint(MazeNode.S).bearingOpen)
+    }
+
+    @Test
     fun layerCheckpointDefaultsToNowAndTogglesDeterministically() {
         val checkpoint = MazeCheckpoint(MazeState.T1, MazeNode.H)
         assertEquals(MazeLayer.NOW, checkpoint.layer)

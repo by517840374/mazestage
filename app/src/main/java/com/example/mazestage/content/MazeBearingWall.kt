@@ -1,7 +1,5 @@
 package com.example.mazestage.content
 
-import kotlin.math.abs
-
 /**
  * One hidden shortcut per generated map, remembered in the layout as
  * [MazeLayout.bearingPassageKey] and closed by a panel the player shoves open
@@ -59,39 +57,22 @@ internal data class MazeBearingWall(
             }.sortedBy { mazePassageKey(it) }
         }
 
-        /**
-         * Any existing cell adjacent to one endpoint that is not an endpoint
-         * and does not already join either endpoint: the panel is shoved open
-         * from that wall cell, so the shortcut never reads as a straight
-         * walk-through. Prefers a cell that touches both endpoints, which puts
-         * the player right beside the passage.
-         */
+        /** Pick a real neighbouring cell in the same region, in stable grid order. */
         fun solidNeighbour(layout: MazeLayout, passage: MazePassage): MazeCell? {
             val byGrid = layout.cells.associateBy { it.col to it.row }
-            val connected = layout.passages.flatMap { listOf(it.first to it.second, it.second to it.first) }.toSet()
-            fun around(cell: MazeCell): List<MazeCell> = listOf(
-                MazeCell(cell.col, cell.row - 1, cell.node),
-                MazeCell(cell.col, cell.row + 1, cell.node),
-                MazeCell(cell.col - 1, cell.row, cell.node),
-                MazeCell(cell.col + 1, cell.row, cell.node),
-            )
-            fun eligible(cell: MazeCell, anchor: MazeCell): Boolean =
-                cell != passage.first && cell != passage.second &&
-                    byGrid[cell.col to cell.row] != null &&
-                    (cell to anchor) !in connected
-            fun distance(first: MazeCell, second: MazeCell) =
-                abs(first.col - second.col) + abs(first.row - second.row)
-            var best: MazeCell? = null
-            var bestDistance = Int.MAX_VALUE
             for (endpoint in listOf(passage.first, passage.second)) {
-                val other = if (endpoint == passage.first) passage.second else passage.first
-                for (cell in around(endpoint)) {
-                    if (!eligible(cell, endpoint) && !eligible(cell, other)) continue
-                    val d = distance(cell, other)
-                    if (d < bestDistance) { best = cell; bestDistance = d }
+                val neighbours = listOf(
+                    endpoint.col to endpoint.row - 1, endpoint.col to endpoint.row + 1,
+                    endpoint.col - 1 to endpoint.row, endpoint.col + 1 to endpoint.row,
+                )
+                for (coordinate in neighbours) {
+                    val cell = byGrid[coordinate] ?: continue
+                    if (cell.node == endpoint.node && cell != passage.first && cell != passage.second) {
+                        return cell
+                    }
                 }
             }
-            return best
+            return null
         }
     }
 }

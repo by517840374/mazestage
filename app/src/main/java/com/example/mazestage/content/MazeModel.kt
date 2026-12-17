@@ -202,7 +202,7 @@ class MazeModel(private val p2CooldownMs: Long = 350L) {
     fun checkpoint(safeNode: MazeNode): MazeCheckpoint {
         require(pendingTransition == null) { "Cannot checkpoint a moving gate or wall" }
         require(MazeGraph.canReach(state, fallbackNode(state), safeNode)) { "Safe node is unreachable in $state" }
-        return MazeCheckpoint(state, safeNode)
+        return MazeCheckpoint(state, safeNode, bearingOpen = bearingOpen)
     }
 
     /** Restores a stable state and chooses its fallback when a saved node is no longer reachable. */

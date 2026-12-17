@@ -30,6 +30,7 @@ class MazeWorldGeometryTest {
         val now = MazeWorldGeometry(layout)
         val future = MazeWorldGeometry(MazeLayerVariant.future(layout), MazeLayer.FUTURE)
         val edges = MazeEdge.entries.toSet()
+        now.setBearingOpen(true)
         for (passage in layout.passages) {
             val middle = now.passageCenter(passage)
             val mapped = MazeLayerMapping.point(now, future, middle, edges)
@@ -205,6 +206,18 @@ class MazeWorldGeometryTest {
         }
     }
 
+    @Test fun propsBackOntoWallsInWorldCoordinates() {
+        val world = MazeWorldGeometry(MazeGenerator.generate(2L))
+        for (passage in world.passages) {
+            for ((from, to) in listOf(passage.first to passage.second, passage.second to passage.first)) {
+                val direction = MazeDirection.entries.single {
+                    from.center.x + it.dx * 2f == to.center.x && from.center.z + it.dz * 2f == to.center.z
+                }
+                assertFalse(world.solidEdge(from, direction))
+            }
+        }
+    }
+
     @Test fun bearingShortcutBlocksCollisionUntilThePanelIsShoved() {
         for (seed in 0L until 256L) {
             val layout = MazeGenerator.generate(seed)
@@ -212,12 +225,12 @@ class MazeWorldGeometryTest {
             if (key == null) continue
             val world = MazeWorldGeometry(layout)
             val passage = world.passageByKey(requireNotNull(key))
-            val anchor = MazeBearingWall.solidNeighbour(layout, passage)
-            if (anchor != null) {
-                assertTrue("seed=$seed anchor joins an endpoint",
-                    passage.first != anchor && passage.second != anchor)
-                assertTrue("seed=$seed anchor walkable", world.isWalkable(anchor.center, emptySet()))
-            }
+            val anchor = requireNotNull(MazeBearingWall.solidNeighbour(layout, passage))
+            assertTrue("seed=$seed anchor distinct", passage.first != anchor && passage.second != anchor)
+            assertEquals("seed=$seed anchor region", passage.first.node, anchor.node)
+            assertEquals("seed=$seed trigger cell", anchor, world.cellAt(anchor.center))
+            val centre = world.passageCenter(passage)
+            assertEquals(null, world.mappingCell(centre, emptySet()))
 
             for ((from, to) in listOf(passage.first to passage.second, passage.second to passage.first)) {
                 val closed = world.move(from.center,
@@ -236,6 +249,7 @@ class MazeWorldGeometryTest {
             assertFalse("seed=$seed closed route used the bearing edge", steps.any { it })
 
             world.setBearingOpen(true)
+            assertNotNull(world.mappingCell(centre, emptySet()))
             assertTrue("seed=$seed canReach",
                 world.canReach(passage.first.center, passage.second, emptySet()))
             for ((from, to) in listOf(passage.first to passage.second, passage.second to passage.first)) {
@@ -245,6 +259,9 @@ class MazeWorldGeometryTest {
                 assertEquals("seed=$seed", to.center.x, open.x, 0.03f)
                 assertEquals("seed=$seed", to.center.z, open.z, 0.03f)
             }
+            world.setBearingOpen(false)
+            assertFalse(world.isWalkable(centre, emptySet()))
+            assertEquals(null, world.mappingCell(centre, emptySet()))
         }
     }
 }
