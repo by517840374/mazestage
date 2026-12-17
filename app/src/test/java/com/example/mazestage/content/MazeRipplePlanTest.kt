@@ -9,6 +9,14 @@ class MazeRipplePlanTest {
     private val origin = MazePoint(5f, -2f)
     private val plan = MazeRipplePlan(origin)
 
+    @Test fun distantRippleSpeedsUpButWaitsForTheBuiltEdge() {
+        assertEquals(1.8f, plan.advance(0f, 0.1f, 20f), 0.001f)
+        assertTrue(plan.advance(10f, 0.1f, 20f) > 11.8f)
+        val edge = plan.builtRadius(7)
+        assertEquals(edge, plan.advance(10f, 0.1f, edge), 0.001f)
+        assertEquals(edge, plan.advance(edge, 0.1f, edge), 0.001f)
+    }
+
     @Test fun equalDistancesInAllDirectionsRevealTogether() {
         val directions = listOf(MazePoint(8f, -2f), MazePoint(2f, -2f), MazePoint(5f, 1f), MazePoint(5f, -5f))
         val band = plan.bandForBounds(directions.first(), 0f, 0f)

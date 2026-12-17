@@ -250,12 +250,12 @@ class MazeWorldGeometry(
     }
 
     /**
-     * Returns a cell-centre route for debug tooling. This deliberately uses
+     * Returns a cell-centre route for first-run guidance and debug replay. Both use
      * the same gate, dynamic-closure and cross-layer effect predicate as
      * collision, so a replay cannot walk through a wall that the player could
-     * not walk through. The route is not used by release gameplay.
+     * not walk through.
      */
-    fun debugPath(start: MazePoint, target: MazePoint, openEdges: Set<MazeEdge>,
+    fun routePath(start: MazePoint, target: MazePoint, openEdges: Set<MazeEdge>,
                   planAcrossTime: Boolean = false): List<MazePoint> {
         val targetCell = cellAt(target) ?: return emptyList()
         val startCells = cellsAt(start, openEdges, null)
@@ -263,7 +263,7 @@ class MazeWorldGeometry(
             if (entrance.approachBounds.contains(start)) {
                 val doorwayCell = cells.minByOrNull { distanceSquared(it.center, entrance.doorway) }
                 if (doorwayCell != null) {
-                    val remaining = debugPath(doorwayCell.center, target, openEdges, planAcrossTime)
+                    val remaining = routePath(doorwayCell.center, target, openEdges, planAcrossTime)
                     return if (remaining.isEmpty()) emptyList() else listOf(entrance.doorway) + remaining
                 }
             }

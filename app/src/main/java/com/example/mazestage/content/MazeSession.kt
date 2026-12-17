@@ -78,6 +78,8 @@ internal class MazeSession(
     )
     var player: MazePoint = startPoint
         private set
+    var facing = MazePoint(0f, -1f)
+        private set
     private var lastLoggedPlayer = player
     private val visitedCells = initialVisitedCells.mapTo(mutableSetOf()) { MazeRouteCell.parse(it).key }
     private val starIds = geometry.layout.stars.mapTo(mutableSetOf(), MazeLogicalCells::cellKey)
@@ -93,6 +95,15 @@ internal class MazeSession(
     val activeLinkCount get() = activeLinkStates.size
     val discoveredHintCount get() = discoveredHints.size
     val openedEffectCount get() = openedLayerEffects.size
+    fun nearbyInscription(): MazeNode? {
+        if (activeLayer != MazeLayer.NOW || !geometry.layout.sharedTimeline || activeLinkStates.isEmpty()) return null
+        val cell = geometry.cellAt(player) ?: return null
+        return crossLayerLinks.firstOrNull { link ->
+            link.id in activeLinkStates && link.hintId !in discoveredHints &&
+                geometry.layout.safeCells[link.targetNode] == cell
+        }?.targetNode
+    }
+
     val decisionStats: MazeDecisionStats
         get() = MazeDecisionStats(
             staticJunctionsVisited = visitedJunctions.size,
@@ -141,6 +152,9 @@ internal class MazeSession(
 
     init {
         geometry = requireNotNull(layerGeometries[activeLayer])
+        if (crossLayerEffectsEnabled && geometry.layout.sharedTimeline) {
+            activeLinkStates.addAll(MazeCrossLayerPlan.earnedLinks(crossLayerLinks, model.state))
+        }
         scene.setActiveLayer(activeLayer)
         scene.setCollectedStars(collectedStars)
         scene.setTrail(geometry.layout.markedJunctions(visitedCells))
@@ -280,6 +294,7 @@ internal class MazeSession(
         val worldForwardX = if (magnitude > 0.001f) forward3.x / magnitude else 0f
         val worldForwardZ = if (magnitude > 0.001f) forward3.z / magnitude else -1f
         val localForward = scene.worldVectorToMaze(worldForwardX, worldForwardZ)
+        facing = localForward
         val physicalLocal = scene.worldVectorToMaze(physicalDx, physicalDz)
         val debugStick = if (BuildConfig.DEBUG) keyboardStick else null
         val stickDelta = MazeLocomotion.stickDelta(
@@ -328,7 +343,7 @@ internal class MazeSession(
         replay.lastMs = nowMs
         val targetTrigger = MazeGraph.nextObjective(model.state)
         val target = geometry.triggerCenters.getValue(targetTrigger)
-        val path = geometry.debugPath(player, target, openEdgesNow(), planAcrossTime = true)
+        val path = geometry.routePath(player, target, openEdgesNow(), planAcrossTime = true)
         val waypoint = geometry.debugWaypoint(player, path)
         if (waypoint == null) {
             Log.w(TAG, "debug_replay_path_empty target=$targetTrigger state=${model.state} player=${player.x},${player.z}")
@@ -649,12 +664,13 @@ internal class MazeSession(
     }
 
     private fun activateCrossLayerLinks(trigger: MazeTrigger) {
-        if (!crossLayerEffectsEnabled || (!geometry.layout.sharedTimeline && activeLayer != MazeLayer.NOW)) return
-        val changed = crossLayerLinks
-            .filter { it.sourceLayer == activeLayer && it.sourceTrigger == trigger }
-            .map { it.id }
-            .filter { activeLinkStates.add(it) }
-            .isNotEmpty()
+        if (!crossLayerEffectsEnabled) return
+        val earned = if (geometry.layout.sharedTimeline) {
+            MazeCrossLayerPlan.earnedLinks(crossLayerLinks, model.state)
+        } else {
+            crossLayerLinks.filter { it.sourceLayer == activeLayer && it.sourceTrigger == trigger }.map { it.id }
+        }
+        val changed = activeLinkStates.addAll(earned)
         if (changed) {
             scene.setCrossLayerState(activeLinkStates, discoveredHints)
             Log.i(TAG, "cross_layer_links_activated links=$activeLinkStates")

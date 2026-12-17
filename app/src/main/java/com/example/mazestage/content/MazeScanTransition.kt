@@ -24,6 +24,8 @@ import kotlin.math.sin
 
 private const val RIPPLE_BAND_WIDTH_METERS = 1.4f
 private const val RIPPLE_SPEED_METERS_PER_SECOND = 18f
+private const val RIPPLE_NEAR_METERS = 4f
+private const val RIPPLE_FAR_SPEED = 48f
 private const val RIPPLE_WAKE_METERS = 0.58f
 private const val RIPPLE_ARC_COUNT = 160
 
@@ -36,6 +38,13 @@ internal class MazeRipplePlan(val origin: MazePoint) {
     fun revealedThrough(radius: Float): Int = floor(radius / RIPPLE_BAND_WIDTH_METERS - 0.5f).toInt()
 
     fun builtRadius(readyThrough: Int): Float = (readyThrough + 1) * RIPPLE_BAND_WIDTH_METERS
+
+    // Preserve the close-up sweep. Distant corridors can reveal faster as they finish building.
+    fun advance(radius: Float, seconds: Float, limit: Float): Float {
+        val acceleration = ((radius - RIPPLE_NEAR_METERS) / RIPPLE_NEAR_METERS).coerceIn(0f, 1f)
+        val speed = RIPPLE_SPEED_METERS_PER_SECOND + (RIPPLE_FAR_SPEED - RIPPLE_SPEED_METERS_PER_SECOND) * acceleration
+        return minOf(radius + seconds * speed, limit)
+    }
 }
 
 /** Waits at the edge of built geometry and leaves solid tiles behind a single outward sweep. */
@@ -94,7 +103,7 @@ internal class MazeScanTransition(
             val seconds = (frame - previousFrame).coerceIn(0L, 72_000_000L) / 1_000_000_000f
             previousFrame = frame
             val end = finishRadius
-            val nextRadius = minOf(radius + seconds * RIPPLE_SPEED_METERS_PER_SECOND, end ?: plan.builtRadius(readyThrough))
+            val nextRadius = plan.advance(radius, seconds, end ?: plan.builtRadius(readyThrough))
             if (nextRadius == radius) continue
             radius = nextRadius
             placeRing(crest, radius)

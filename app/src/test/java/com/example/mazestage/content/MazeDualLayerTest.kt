@@ -6,6 +6,40 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MazeDualLayerTest {
+    @Test fun firstVisitUsesTheSameUnscoredRouteAndGuidesBothSidesOfTheWall() {
+        val first = firstVisit()
+        assertTrue(first.guided && first.challenge && first.profileId == null)
+        assertEquals("a37e23", first.layout.fingerprint.take(6))
+        assertEquals(first.level, firstVisit().level)
+        val now = MazeWorldGeometry(first.layout)
+        val future = MazeWorldGeometry(first.layout, MazeLayer.FUTURE)
+        val start = first.layout.safePoints.getValue(MazeNode.S)
+        val forward = MazePoint(0f, -1f)
+        val guide = MazeGuide()
+        assertTrue(guide.hint(now, MazeState.T0, start, forward).contains("切到未来"))
+        assertTrue(guide.hint(future, MazeState.T0, start, forward).contains("前方"))
+        val fork = future.move(start, 0f, -2f, emptySet())
+        assertTrue(guide.hint(future, MazeState.T0, fork, forward).contains("右转"))
+        assertTrue(guide.hint(future, MazeState.T0, fork, MazePoint(1f, 0f)).contains("前方"))
+        assertTrue(guide.hint(now, MazeState.T0, fork, forward).contains("右转"))
+    }
+
+    @Test fun sharedStateRecoversMissingLinksWhenKeyWasCollectedInFuture() {
+        val links = MazeCrossLayerPlan.links(firstVisit().layout)
+        val model = MazeModel()
+        assertTrue(MazeCrossLayerPlan.earnedLinks(links, model.state).isEmpty())
+        model.restore(MazeCheckpoint(MazeState.T1, MazeNode.A, layer = MazeLayer.FUTURE))
+        val first = links.single { it.sourceTrigger == MazeTrigger.P1 }
+        assertEquals(setOf(first.id), MazeCrossLayerPlan.earnedLinks(links, model.state))
+        model.observeTrigger(MazeTrigger.K, true, true, 1L)
+        val both = links.map { it.id }.toSet()
+        assertEquals(both, MazeCrossLayerPlan.earnedLinks(links, model.state))
+        for (state in listOf(MazeState.T2, MazeState.T3, MazeState.T4)) {
+            model.restore(MazeCheckpoint(state, MazeNode.H, layer = MazeLayer.FUTURE))
+            assertEquals(both, MazeCrossLayerPlan.earnedLinks(links, model.state))
+        }
+    }
+
     @Test
     fun futureVariantIsDeterministicAndKeepsCoreContract() {
         val now = MazeGenerator.generate(912345L)
@@ -128,7 +162,7 @@ class MazeDualLayerTest {
             for (state in MazeState.entries) {
                 val target = layout.triggerCenters.getValue(MazeGraph.nextObjective(state))
                 val edges = MazeGraph.openEdges(state)
-                val path = world.debugPath(position, target, edges, planAcrossTime = true)
+                val path = world.routePath(position, target, edges, planAcrossTime = true)
                 assertTrue("seed=$seed state=$state", path.isNotEmpty())
                 for (waypoint in path) {
                     if (!world.isWalkable(waypoint, edges)) {

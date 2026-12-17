@@ -56,6 +56,7 @@ import com.pico.spatial.ui.platform.containers.StageStyle
 import com.example.mazestage.BuildConfig
 import com.example.mazestage.MAZE_MENU_WINDOW
 import com.example.mazestage.MAZE_PLAY_STAGE
+import com.example.mazestage.MAZE_LOG_WINDOW
 import com.example.mazestage.input.MazeCommand
 import com.example.mazestage.input.MazeDebugKeyboard
 import com.example.mazestage.input.MazeHandInput
@@ -80,9 +81,14 @@ internal data class ActiveMaze(
     val level: MazeSavedLevel,
     val layout: MazeLayout,
     val resumeAtSafePoint: Boolean = false,
+    val guided: Boolean = false,
 ) {
     val challenge get() = profileId == null
-    val title get() = if (challenge) "随机挑战" else "第 ${level.levelIndex} 关"
+    val title get() = when {
+        guided -> "首次体验"
+        challenge -> "随机挑战"
+        else -> "第 ${level.levelIndex} 关"
+    }
     val exitLabel get() = if (challenge) "结束挑战" else "保存并返回档案"
 }
 
@@ -97,7 +103,6 @@ internal class MazeHomeState(context: Context) {
     var screen by mutableStateOf(
         when {
             initial.isFailure -> MazeScreen.ERROR
-            profiles.isEmpty() -> MazeScreen.HELP
             else -> MazeScreen.PROFILES
         },
     )
@@ -130,11 +135,15 @@ internal class MazeHomeState(context: Context) {
         helpReturnScreen = from
         screen = MazeScreen.HELP
     }
-    suspend fun prepareChallenge() {
+    suspend fun prepareChallenge(guided: Boolean) {
         val prepared = withContext(Dispatchers.Default) {
-            val seed = java.security.SecureRandom().nextLong()
-            val (level, layout) = generateLevel(store.snapshot(), seed, 1, recentChallenges)
-            ActiveMaze(null, level, layout)
+            if (guided) {
+                firstVisit()
+            } else {
+                val seed = java.security.SecureRandom().nextLong()
+                val (level, layout) = generateLevel(store.snapshot(), seed, 1, recentChallenges)
+                ActiveMaze(null, level, layout)
+            }
         }
         recentChallenges.addLast(prepared.layout.mazeFingerprint)
         if (recentChallenges.size > 32) recentChallenges.removeFirst()
@@ -171,6 +180,7 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
     val navigator = LocalSpatialNavigator.current
     if (immersive) {
         DisposableEffect(Unit) {
+            navigator.closeWindowContainer(MAZE_LOG_WINDOW)
             navigator.closeWindowContainer(MAZE_MENU_WINDOW)
             onDispose {
                 if (screen.needsStage) {
@@ -201,12 +211,13 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
     LaunchedEffect(screen) { Log.i("MazeStage", "screen=$screen") }
     val menuScope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
-    fun openLevel(selected: MazeUserProfile?, advance: MazeCompletionReceipt? = null, challenge: Boolean = false) {
+    fun openLevel(selected: MazeUserProfile?, advance: MazeCompletionReceipt? = null, challenge: Boolean = false,
+                  guided: Boolean = false) {
         if (loading) return
         loading = true
         menuScope.launch {
             try {
-                if (challenge) prepareChallenge() else prepareLevel(selected, advance)
+                if (challenge || guided) prepareChallenge(guided) else prepareLevel(selected, advance)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (cause: Exception) {
@@ -272,11 +283,12 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
             ControlRow(controls) { settingsOpen = true }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Button(onClick = { openLevel(null, challenge = true) }) { Text("随机挑战 · 每局新图") }
-                Button(onClick = { openLevel(null) }) { Text("新用户 · 创建独立迷宫") }
+                Button(onClick = { openLevel(null, guided = true) }) { Text("首次体验 · 有引导") }
+                Button(onClick = { openLevel(null, challenge = true) }) { Text("随机挑战") }
+                Button(onClick = { openLevel(null) }) { Text("新建档案") }
             }
             Spacer(Modifier.height(10.dp))
-            Text("随机挑战不存档。选择已有档案续玩原图，通关后换新图。")
+            Text("首次体验和随机挑战仅限本局。用档案保存进度、收集记忆碎片。")
             Spacer(Modifier.height(18.dp))
             LazyColumn(
                 modifier = Modifier.weight(1f, fill = false),
@@ -304,15 +316,12 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (profile != null) Button(onClick = { screen = MazeScreen.HUB }) { Text("查看记忆中枢") }
+                Button(onClick = { navigator.openWindowContainer(MAZE_LOG_WINDOW) }) { Text("探险记录 · 新窗口") }
                 Button(onClick = { openHelp(MazeScreen.PROFILES) }) { Text(HELP_TITLE) }
             }
         }
         MazeScreen.HELP -> MazeHelp(
-            returnLabel = when {
-                helpReturnScreen != MazeScreen.PROFILES -> "返回当前页面"
-                profiles.isEmpty() -> "开始探索"
-                else -> "返回档案"
-            },
+            returnLabel = if (helpReturnScreen == MazeScreen.PROFILES) "返回档案" else "返回当前页面",
             onSettings = { settingsOpen = true },
             onReturn = { screen = helpReturnScreen },
         )
@@ -323,13 +332,15 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
             CenteredMenu("${current.title} · 地图 ${level.layoutHash.take(6).uppercase()}") {
                 ControlRow(controls) { settingsOpen = true }
                 Spacer(Modifier.height(16.dp))
-                Text(if (controls.handsEnabled) "进场先张开左手，再用拇指捏住食指前进，松开停步。"
-                    else "想徒手玩？先点「开启手势」并允许追踪。也可用左摇杆或「前进一步」。")
-                Text("右手捏住食指左右移动转向，捏中指切层。")
+                Text(if (controls.handsEnabled) "张开左手，拇指捏食指前进，松开停步。右手捏食指左右移转向，捏中指切层。"
+                    else "用左摇杆移动，按右手 A 键切层。也可展开「移动与设置」用按钮行走。")
                 Spacer(Modifier.height(20.dp))
                 val side = if (layout.entrance.side == EntranceSide.LEFT) "左" else "右"
                 Text("${mazeLayerLabel(level.checkpoint.layer)} · 石门在${side}前方 · 沿地面引导线进入")
-                if (layout.sharedTimeline) {
+                if (current.guided) {
+                    Text("先在蓝墙前停步，切到未来，看看同一条路发生了什么。")
+                    Text("跟随方向提示寻找踏板和钥匙。紫星可选，本局不存档。")
+                } else if (layout.sharedTimeline) {
                     Text("时空迷宫 · ${layout.cells.size} 格 · ${layout.junctionCount} 个路口 · 同一地点切换时间")
                     Text("蓝色条纹墙 → 切未来　橙色条纹墙 → 切现在")
                     if (layout.stars.isNotEmpty()) {
@@ -344,7 +355,7 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
                     Button(enabled = !controls.requesting, onClick = { screen = MazeScreen.PLAYING }) {
                         Text("从入口进入")
                     }
-                    if (current.challenge) {
+                    if (current.challenge && !current.guided) {
                         Button(onClick = { openLevel(null, challenge = true) }) { Text("换一张图") }
                     }
                     if (level.visitedCells.isNotEmpty() || level.checkpoint.state != MazeState.T0) {
@@ -407,7 +418,7 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
                         MazeResultBackdrop(resultLayout, earned, routeLayer, routeStep) { screen = MazeScreen.RESULT }
                     }
                 } else {
-                    CenteredMenu(if (challenge != null) "随机挑战完成" else "第 ${earned.levelIndex} 关已通关") {
+                    CenteredMenu(if (challenge != null) "${challenge.title}完成" else "第 ${earned.levelIndex} 关已通关") {
                         val code = earned.layoutHash.take(6).uppercase()
                         if (challenge != null) Text("地图 $code · 仅本局有效，主线档案未变更")
                         else Text("${currentProfile?.displayName} · 通关印章 $code · 记忆碎片 +${earned.fragmentAward}")
@@ -420,7 +431,7 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
                         Spacer(Modifier.height(14.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (challenge != null) {
-                                Button(onClick = { openLevel(null, challenge = true) }) { Text("再开新图") }
+                                Button(onClick = { openLevel(null, challenge = true) }) { Text("随机新图") }
                                 Button(onClick = {
                                     active = challenge
                                     receipt = null
@@ -563,6 +574,11 @@ private fun createNewLevel(
     val prepared = generateLevel(store.snapshot(), base, levelIndex)
     store.saveCurrentLevel(profile.userId, prepared.first)
     return prepared
+}
+
+internal fun firstVisit(): ActiveMaze {
+    val (level, layout) = generateLevel(MazeProgressState(), base = 2L, levelIndex = 1)
+    return ActiveMaze(null, level, layout, guided = true)
 }
 
 internal fun generateLevel(
@@ -788,14 +804,18 @@ private fun MazeRuntime(
         Log.i("MazeStage", "maze_input playing=$playingState focused=$focused hands=${controls.handsEnabled}")
     }
     var handStatus by remember(session) { mutableStateOf("") }
+    val guide = remember(session) { if (active.guided) MazeGuide() else null }
+    var guidance by remember(session) { mutableStateOf("") }
+    var expanded by remember(session) { mutableStateOf(false) }
     var nearTimeWall by remember(session) { mutableStateOf(false) }
+    var nearbyInscription by remember(session) { mutableStateOf<MazeNode?>(null) }
     var currentPace by remember(session) { mutableStateOf(session.pace) }
     var changePace by remember(session) { mutableStateOf(false) }
     var trackingIssue by remember(session) { mutableStateOf("") }
     var commandNotice by remember(session) { mutableStateOf("") }
     LaunchedEffect(commandNotice) {
         if (commandNotice.isNotEmpty()) {
-            delay(2200L)
+            delay(3500L)
             commandNotice = ""
         }
     }
@@ -849,9 +869,23 @@ private fun MazeRuntime(
 
     fun updateHud() {
         runtimeState = session.model.state
-        nearTimeWall = session.geometry.nearTimeWall(session.player)
+        nearTimeWall = guide == null && session.geometry.nearTimeWall(session.player)
+        nearbyInscription = if (session.model.pendingTransition == null) session.nearbyInscription() else null
+        if (guide != null && pendingCommand == null && !debugReplayRunning) {
+            guidance = when (session.model.pendingTransition?.trigger) {
+                MazeTrigger.P2 -> "站在 P2 中央，等通道转动完毕"
+                null -> guide.hint(session.geometry, runtimeState, session.player, session.facing)
+                else -> "机关已触发，等门打开"
+            }
+        }
         currentPace = session.pace
         runtimeLayer = session.activeLayer
+        if (session.openedEffectCount > runtimeEffectCount) {
+            commandNotice = "读懂未来的碑文 · 现在层已打开一条支路"
+        } else if (session.activeLinkCount > runtimeLinkCount) {
+            commandNotice = if (runtimeState == MazeState.T1) "P1 已点亮未来的碑 · 在 P2 处切到未来读碑"
+                else "钥匙已点亮未来的碑 · 在 P3 处切到未来读碑"
+        }
         runtimeLinkCount = session.activeLinkCount
         runtimeHintCount = session.discoveredHintCount
         runtimeEffectCount = session.openedEffectCount
@@ -892,6 +926,7 @@ private fun MazeRuntime(
                     MazeCommand.TURN_LEFT, MazeCommand.TURN_RIGHT -> session.turn(command == MazeCommand.TURN_RIGHT)
                 }
                 commandNotice = when {
+                    applied && (command == MazeCommand.TURN_LEFT || command == MazeCommand.TURN_RIGHT) -> commandNotice
                     applied -> ""
                     command == MazeCommand.SWITCH_LAYER && session.switchBlockedByWall -> "另一层这里是墙 · 先走出门框再切换"
                     session.model.completed -> "已到达出口，即将显示结算"
@@ -1086,36 +1121,40 @@ private fun MazeRuntime(
                                     } else "下一目标：${mazeObjective(runtimeState)}"
                                     val stars = if (active.layout.stars.isEmpty()) "" else " · ★ $runtimeStars/3"
                                     Text("${active.title} · ${mazeLayerLabel(runtimeLayer)}$stars · $objective")
-                                    Text(when {
+                                    val feedback = when {
                                         debugReplayRunning -> debugReplayStatus?.message ?: "Debug 回放进行中…"
                                         pendingCommand == MazeCommand.SWITCH_LAYER -> "正在切换时间层…"
-                                        commandNotice.isNotEmpty() -> commandNotice
-                                        !controls.handsEnabled -> "左摇杆移动 · 徒手玩请点「控制设置」开启手势"
                                         !focused -> "追踪已暂停 · 请返回迷宫"
+                                        commandNotice.isNotEmpty() -> commandNotice
+                                        nearbyInscription != null -> "此处有碑文 · 可原地切到未来，开启现在的支路"
                                         trackingIssue.isNotEmpty() -> trackingIssue
-                                        else -> handStatus.ifEmpty { "手势已开启 · 请将左手张开放在视野内" }
-                                    })
+                                        guidance.isNotEmpty() -> guidance
+                                        expanded && controls.handsEnabled -> handStatus
+                                        else -> ""
+                                    }
+                                    if (feedback.isNotEmpty()) Text(feedback)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(enabled = available, onClick = hudClick { requestCommand(MazeCommand.TURN_LEFT, "hud") }) {
-                                            Text("左转")
-                                        }
-                                        Button(enabled = available, onClick = hudClick { step.request(SystemClock.elapsedRealtime()) }) {
-                                            Text("前进一步")
-                                        }
-                                        Button(enabled = available, onClick = hudClick { requestCommand(MazeCommand.TURN_RIGHT, "hud") }) {
-                                            Text("右转")
-                                        }
                                         Button(enabled = available, onClick = hudClick { requestCommand(MazeCommand.SWITCH_LAYER, "hud") }) {
                                             Text("切到${mazeLayerLabel(runtimeLayer.toggled())}")
                                         }
-                                        Button(enabled = available, onClick = hudClick { changePace = true }) {
-                                            Text(if (currentPace == WalkPace.STANDARD) "慢速" else "标准速度")
+                                        Button(onClick = hudClick { expanded = !expanded }) {
+                                            Text(if (expanded) "收起操作" else "移动与设置")
                                         }
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(enabled = available, onClick = hudClick { showingSettings = true }) { Text("控制设置") }
-                                        Button(onClick = hudClick { showingHelp = true }) { Text(HELP_TITLE) }
-                                        Button(onClick = hudClick(onLeave)) { Text(active.exitLabel) }
+                                    if (expanded) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(enabled = available, onClick = hudClick { requestCommand(MazeCommand.TURN_LEFT, "hud") }) { Text("左转") }
+                                            Button(enabled = available, onClick = hudClick { step.request(SystemClock.elapsedRealtime()) }) { Text("前进一步") }
+                                            Button(enabled = available, onClick = hudClick { requestCommand(MazeCommand.TURN_RIGHT, "hud") }) { Text("右转") }
+                                            Button(enabled = available, onClick = hudClick { changePace = true }) {
+                                                Text(if (currentPace == WalkPace.STANDARD) "慢速" else "标准速度")
+                                            }
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(enabled = available, onClick = hudClick { showingSettings = true }) { Text("控制设置") }
+                                            Button(onClick = hudClick { showingHelp = true }) { Text(HELP_TITLE) }
+                                            Button(onClick = hudClick(onLeave)) { Text(active.exitLabel) }
+                                        }
                                     }
                                 }
                             }
@@ -1196,13 +1235,13 @@ private enum class HelpTopic(val label: String, vararg val lines: String) {
         "手势没反应",
         "在档案、准备出发或关内点「控制设置」。手势开启后会自动记住。",
         "若曾拒绝授权，在头显的应用权限里为 MazeStage 允许手部追踪。",
-        "看向前方，点视野下方的「前进一步」试走。无需开启手势或再次点开始。",
+        "展开「移动与设置」，看向前方，点「前进一步」试走。",
         "切层、退出帮助或追踪中断后，先在视野内张开手，再重新捏合。",
         "右手切层时食指要离开拇指。每次只切一层，也可以直接点切层按钮。",
     ),
     ROUTE(
         "路线与存档",
-        "同一档案继续原图。选「随机挑战」每局换图，不保存进度或发放碎片。",
+        "「首次体验」提供固定路线引导。「随机挑战」每局换图。要存进度和获得碎片，请用档案。",
         "浅绿色菱形是你走过的岔路口，两层共享，不是机关。",
         "新图在入口区、钥匙区和 P3 区各藏一颗紫星，走近自动收集。先找钥匙区的星再触发 P2。",
         "紫星两层共享，不影响通关。档案模式集齐后通关多得一枚碎片。控制设置可关闭远雾。",
@@ -1211,7 +1250,7 @@ private enum class HelpTopic(val label: String, vararg val lines: String) {
         "先走出门框再切回去，否则另一层的墙会挡住你。没有条纹的普通墙不能靠切层穿过。",
         "踩下中央有金色菱形的 P1 踏板打开第一道门，再去 A 区拿钥匙 K。",
         "回到 H 区触发 P2，等通路重排。去 C 区触发 P3。",
-        "沿绿色引导线走到出口 E。迷路时看「下一目标」。",
+        "走到出口传送装置。迷路时看「下一目标」。",
         "抵达出口会自动结算。选「进入下一关」或「返回档案」。查看空间全图时，点下方「返回结算」。",
         "P1 和钥匙会激活未来层线索。找到线索可以打开现在层的支路。",
         "中途离开可点「保存并返回档案」，下次选择同一档案继续。",
@@ -1253,6 +1292,50 @@ private fun MazeHelp(returnLabel: String, onSettings: (() -> Unit)? = null, onRe
 }
 
 @Composable
+internal fun ExpeditionLog(home: MazeHomeState) {
+    val navigator = LocalSpatialNavigator.current
+    val profiles = home.profiles
+    val run = home.active
+    CenteredMenu("探险记录") {
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Text("蓝墙切到未来，橙墙切回现在。")
+                Text("踏上 P1 或取得钥匙后，去未来寻找亮起的碑。")
+                Text("读碑会打开现在的支路。集齐紫星可获得额外奖励。")
+            }
+            if (run != null) {
+                item {
+                    Text("准备出发 · ${run.title} · ${run.level.layoutHash.take(6).uppercase()}")
+                    Text(mazeObjective(run.level.checkpoint.state))
+                }
+            }
+            if (profiles.isEmpty()) {
+                item { Text("新建档案并通关后，可以在这里回看探索记录。") }
+            }
+            items(profiles, key = { it.userId }) { user ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${user.displayName} · 已通关 ${user.completedCount} 关 · 碎片 ${user.fragments} 枚",
+                        style = PicoTheme.typography.headlineMedium)
+                    val level = user.currentLevel
+                    if (level != null && user.receipts.lastOrNull()?.levelIndex != level.levelIndex) {
+                        Text("第 ${level.levelIndex} 关 · ${mazeLayerLabel(level.checkpoint.layer)} · ${mazeObjective(level.checkpoint.state)}")
+                    }
+                    user.receipts.takeLast(3).asReversed().forEach { result ->
+                        val explored = remember(result) { result.visitedCells.map { MazeRouteCell.parse(it).gridId }.distinct().size }
+                        Text("第 ${result.levelIndex} 关 · ${result.layoutHash.take(6).uppercase()} · 探索 ${explored} 格 · 碎片 +${result.fragmentAward}")
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Button(onClick = { navigator.closeWindowContainer() }) { Text("关闭记录") }
+    }
+}
+
+@Composable
 private fun CenteredMenu(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1271,11 +1354,11 @@ private fun hubProgress(completions: Int): String = when {
 }
 
 private fun mazeObjective(state: MazeState): String = when (state) {
-    MazeState.T0 -> "寻找带金色菱形的 P1 踏板，打开第一道门"
-    MazeState.T1 -> "前往 A 区寻找 K，取得钥匙"
-    MazeState.T2 -> "回到 H 区触发 P2，让路径重新排列"
-    MazeState.T3 -> "前往 C 区触发 P3，打开出口通道"
-    MazeState.T4 -> "沿绿色引导线前往出口 E"
+    MazeState.T0 -> "踩下金色菱形踏板 P1"
+    MazeState.T1 -> "找到 A 区的记忆钥匙"
+    MazeState.T2 -> "回到中央踏板 P2，站稳等通道打开"
+    MazeState.T3 -> "踩下 C 区踏板 P3 打开出口"
+    MazeState.T4 -> "前往出口传送装置"
 }
 
 private fun mazeLayerLabel(layer: MazeLayer): String = when (layer) {

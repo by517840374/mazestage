@@ -152,7 +152,7 @@ class MazeWorldGeometryTest {
                 val edges = MazeGraph.openEdges(state)
                 while (!world.triggerInside(trigger, player)) {
                     assertTrue("Replay stalled at $side $trigger $player", ++frame < 5000)
-                    val path = world.debugPath(player, target, edges, planAcrossTime = true)
+                    val path = world.routePath(player, target, edges, planAcrossTime = true)
                     val waypoint = requireNotNull(world.debugWaypoint(player, path))
                     if (!world.isWalkable(waypoint, edges)) {
                         val other = worlds.getValue(world.layer.toggled())
@@ -174,7 +174,7 @@ class MazeWorldGeometryTest {
         }
     }
 
-    @Test fun debugPathUsesTheSameCollisionGraphForEveryCoreObjective() {
+    @Test fun routePathUsesTheSameCollisionGraphForEveryCoreObjective() {
         for (seed in 0L until 64L) {
             val world = MazeWorldGeometry(MazeGenerator.generate(seed))
             val segments = listOf(
@@ -186,7 +186,7 @@ class MazeWorldGeometryTest {
             )
             segments.forEach { (pair, state) ->
                 val target = world.triggerCenters.getValue(pair.second)
-                val route = world.debugPath(pair.first, target, MazeGraph.openEdges(state), planAcrossTime = true)
+                val route = world.routePath(pair.first, target, MazeGraph.openEdges(state), planAcrossTime = true)
                 assertTrue("seed=$seed trigger=${pair.second} route=$route", route.isNotEmpty())
                 assertEquals(target, route.last())
             }

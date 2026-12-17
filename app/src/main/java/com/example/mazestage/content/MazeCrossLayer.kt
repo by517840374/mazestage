@@ -56,6 +56,17 @@ object MazeCrossLayerPlan {
         )
     }
 
+    // Both eras share progress. Derive earned links on restore, too, for saves
+    // where a trigger in FUTURE advanced the puzzle but missed its link.
+    internal fun earnedLinks(links: List<MazeLayerLink>, state: MazeState): Set<String> =
+        links.filter { link ->
+            when (link.sourceTrigger) {
+                MazeTrigger.P1 -> state != MazeState.T0
+                MazeTrigger.K -> state >= MazeState.T2
+                else -> false
+            }
+        }.mapTo(mutableSetOf()) { it.id }
+
     fun knownIds(layout: MazeLayout): Set<String> = links(layout).map { it.id }.toSet()
 
     fun knownHintIds(layout: MazeLayout): Set<String> = links(layout).map { it.hintId }.toSet()
