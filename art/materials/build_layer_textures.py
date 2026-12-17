@@ -39,26 +39,10 @@ def blend_tile_edges(image, band):
     return rgb(pixels)
 
 
-def save_floor_tile(name, edge_band):
-    with Image.open(MATERIALS / (name + ".source.png")) as source:
-        floor = source.convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS)
-    save(blend_tile_edges(floor, edge_band), name)
-
-
-def save_now_wall():
-    with Image.open(MATERIALS / "now_ancient_wall.source.png") as source:
-        wall = source.convert("RGB").resize((768, 1024), Image.Resampling.LANCZOS)
-    # Lift the dark midtones for the unlit material while keeping the source palette.
-    midtone_curve = [round(255 * (value / 255) ** 0.84) for value in range(256)]
-    save(blend_tile_edges(wall.point(midtone_curve * 3), 24), "now_ancient_wall")
-
-
-def save_future_tiles():
-    with Image.open(MATERIALS / "future_inlaid_wall.source.png") as source:
-        wall = source.convert("RGB").resize((768, 1024), Image.Resampling.LANCZOS)
-    save(blend_tile_edges(wall, 24), "future_inlaid_wall")
-
-    save_floor_tile("future_inlaid_floor", 12)
+def save_surface(name, size):
+    with Image.open(MATERIALS / "dual-era" / (name + ".png")) as source:
+        tile = source.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+    save(blend_tile_edges(tile, 12), name)
 
 
 def grade_sky(name, top, horizon, cloud_detail):
@@ -107,9 +91,10 @@ def save_ivy():
 
 
 if __name__ == "__main__":
-    save_floor_tile("now_stone_floor", 24)
-    save_now_wall()
-    save_future_tiles()
+    for name in ("now_stone_floor", "future_inlaid_floor"):
+        save_surface(name, (1024, 1024))
+    for name in ("now_ancient_wall", "future_inlaid_wall"):
+        save_surface(name, (768, 1024))
     grade_sky("now_celadon_sky", (44, 55, 55), (81, 94, 86), 0.35)
     grade_sky("future_violet_sky", (91, 96, 135), (151, 145, 174), 0.30)
     save_ivy()

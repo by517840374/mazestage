@@ -25,11 +25,11 @@
 | NOW | `now_ancient_wall.png`，部分入口墙面使用同底图的藤蔓版 `now_ivy_wall.png` | `now_stone_floor.png` | `now_celadon_sky.png` |
 | FUTURE | `future_inlaid_wall.png` | `future_inlaid_floor.png` | `future_violet_sky.png` |
 
-NOW 地板使用用户提供的破旧石砖图 `now_stone_floor.source.png`（2048 × 2048）。运行图缩为 1024 × 1024，四边做 24 像素窄带混合，保留剥落嵌片、苔缝和金蓝残纹。
+当前底图位于 `dual-era/`。两层共用石板分缝、削角与菱形嵌件的位置。NOW 墙面和地砖有铜锈、剥落和表面裂缝，FUTURE 使用珍珠白面板、银灰地面和蓝紫嵌条。上版用户提供的四张原图保存在本目录的 `*.source.png`。
 
-NOW 古墙使用用户提供的竖版贴片 `now_ancient_wall.source.png`（1536 × 2048）。运行图为 768 × 1024，略提亮中间调并混合边缘。`WallTextureCrop.kt` 按原比例取样，默认以贴图全高覆盖 4.6 米主墙，低围墙取竖向的一部分，长墙沿水平方向连续重复。入口藤蔓版从同一底图生成。
+墙面尺寸为 768 × 1024，地面为 1024 × 1024，边缘混合带为 12 像素。`WallTextureCrop.kt` 默认以贴图全高覆盖 4.6 米主墙，低围墙取竖向的一部分，长墙沿水平方向连续重复。入口藤蔓版从 NOW 古墙底图生成。
 
-FUTURE 墙面使用用户提供的象牙白金蓝竖版贴片 `future_inlaid_wall.source.png`（1536 × 2048）。运行图为 768 × 1024，保留完整画面，四边做 24 像素窄带混合。地砖原图见 `future_inlaid_floor.source.png`。
+`now_plate.png` 和 `future_plate.png` 分别取自 A01 和 A02 的正交俯视渲染，尺寸为 576 × 448，直接随应用打包。三个机关按所在时间层共用同一张踏板纹理。
 
 双层墙面使用相同的 3:4 取样规则。窄墙居中裁切，长墙横向平铺。同一条墙因水波显形而分段时，各段按各自在墙上的位置连续取样。
 
