@@ -88,7 +88,8 @@ internal data class ActiveMaze(
 
 /** Navigation and the selected run are shared by the menu window and the Stage. */
 internal class MazeHomeState(context: Context) {
-    val controls = (context.applicationContext as SpatialApplication).controls
+    val application = context.applicationContext as SpatialApplication
+    val controls = application.controls
     val store = MazeProgressStore(context)
     private val initial = runCatching { store.snapshot() }
     var profiles by mutableStateOf(initial.getOrNull()?.profiles.orEmpty())
@@ -364,6 +365,7 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
             val current = active
             if (current != null) {
                 MazeRuntime(
+                    context = application,
                     active = current,
                     store = store,
                     controls = controls,
@@ -682,6 +684,7 @@ private fun HandPose.thumbGap(finger: HandJoint.Index): Float? {
 
 @Composable
 private fun MazeRuntime(
+    context: Context,
     active: ActiveMaze,
     store: MazeProgressStore,
     controls: MazeControls,
@@ -694,6 +697,10 @@ private fun MazeRuntime(
     val geometry = remember(active.layout) { MazeWorldGeometry(active.layout) }
     val futureLayout = remember(active.layout) { MazeLayerVariant.future(active.layout) }
     val futureGeometry = remember(futureLayout) { MazeWorldGeometry(futureLayout, MazeLayer.FUTURE) }
+    val audio = remember(active) {
+        runCatching { MazeAudioController(context, runtimeScope, active.level.checkpoint.layer) }
+            .onFailure { Log.w("MazeStage", "audio_unavailable", it) }.getOrNull()
+    }
     val session = remember(active) {
         val model = MazeModel()
         val safeNode = model.restore(active.level.checkpoint)
@@ -706,6 +713,7 @@ private fun MazeRuntime(
         MazeSession(
             scene = MazeScene.create(geometry, futureGeometry, initialLayer = active.level.checkpoint.layer),
             model = model,
+            audio = audio,
             geometry = geometry,
             startNode = safeNode,
             startPoint = start,
@@ -767,6 +775,14 @@ private fun MazeRuntime(
     val focused by LocalSpatialContainerStateManager.current.isFocused
     val tracking by rememberUpdatedState(controls.handsEnabled && focused && playingState &&
         pendingCommand == null && !debugReplayRunning && !session.model.completed)
+    LaunchedEffect(session, focused, showingHelp, showingSettings, finished,
+        controls.muted, controls.ambience, controls.effects) {
+        val inStage = focused && !showingHelp && !showingSettings
+        session.scene.animateEntrance(inStage && !finished)
+        // Keep the reward audible during the 1.8-second route reveal.
+        val bed = if (finished) 0f else listOf(0f, 0.11f, 0.22f)[controls.ambience]
+        audio?.configure(inStage && !controls.muted, bed, listOf(0f, 0.42f, 0.82f)[controls.effects])
+    }
     LaunchedEffect(playingState, focused, debugReplayRunning) {
         if (!playingState || !focused || debugReplayRunning) step.cancel()
         Log.i("MazeStage", "maze_input playing=$playingState focused=$focused hands=${controls.handsEnabled}")
@@ -926,12 +942,15 @@ private fun MazeRuntime(
             controller.removeControllerActionListener(listener)
             controller.stop()
             hmd.stop()
+            audio?.close()
             session.scene.dispose()
         }
     }
     LaunchedEffect(session) {
         delay(500L)
         session.scene.prewarmInactiveTextures()
+        session.scene.loadEntranceModels()
+        session.scene.loadTriggerProps()
     }
     LaunchedEffect(session, hmd) {
         var resetHeld = false
@@ -1147,6 +1166,12 @@ private fun ControlSettings(controls: MazeControls) {
         }
         Button(onClick = controls::toggleMist) { Text(if (controls.mistEnabled) "远雾：开" else "远雾：关") }
     }
+    val levels = listOf("关", "轻", "标准")
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(onClick = controls::toggleMute) { Text(if (controls.muted) "声音：静音" else "声音：开") }
+        Button(enabled = !controls.muted, onClick = controls::cycleAmbience) { Text("环境：${levels[controls.ambience]}") }
+        Button(enabled = !controls.muted, onClick = controls::cycleEffects) { Text("音效：${levels[controls.effects]}") }
+    }
     Text("进场先张开左手，拇指捏住食指前进，松开停步。")
     Text("右手拇指捏住食指，左右移动超过 3 厘米转向。轻捏点菜单。")
     Text("右手伸开食指，拇指捏中指切层。也可用左摇杆或点「前进一步」。")
@@ -1184,7 +1209,7 @@ private enum class HelpTopic(val label: String, vararg val lines: String) {
         "在出发页看入口在左前方还是右前方，进场后沿地面引导线穿过石门。",
         "时空迷宫中，蓝色条纹墙在未来开放，橙色条纹墙在现在开放。切换不改变位置。",
         "先走出门框再切回去，否则另一层的墙会挡住你。没有条纹的普通墙不能靠切层穿过。",
-        "找到金色 P1 打开第一道门，再去 A 区拿钥匙 K。",
+        "踩下中央有金色菱形的 P1 踏板打开第一道门，再去 A 区拿钥匙 K。",
         "回到 H 区触发 P2，等通路重排。去 C 区触发 P3。",
         "沿绿色引导线走到出口 E。迷路时看「下一目标」。",
         "抵达出口会自动结算。选「进入下一关」或「返回档案」。查看空间全图时，点下方「返回结算」。",
@@ -1246,7 +1271,7 @@ private fun hubProgress(completions: Int): String = when {
 }
 
 private fun mazeObjective(state: MazeState): String = when (state) {
-    MazeState.T0 -> "寻找金色 P1，打开第一道门"
+    MazeState.T0 -> "寻找带金色菱形的 P1 踏板，打开第一道门"
     MazeState.T1 -> "前往 A 区寻找 K，取得钥匙"
     MazeState.T2 -> "回到 H 区触发 P2，让路径重新排列"
     MazeState.T3 -> "前往 C 区触发 P3，打开出口通道"

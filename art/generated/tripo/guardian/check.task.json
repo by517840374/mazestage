@@ -1,0 +1,11 @@
+{
+  "task_id": "0e326398-3784-4071-b3f7-9795fa7e58d7",
+  "status": "success",
+  "route": "animations/rig-check",
+  "request": {
+    "input": "2dfc7c43-1c86-49c0-83cb-f3bb8aae9b48"
+  },
+  "credits_consumed": 0.0,
+  "riggable": true,
+  "topology": null
+}

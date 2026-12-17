@@ -1,0 +1,15 @@
+{
+  "task_id": "b8e0fe09-89e4-41c8-bcc8-94271cf9305f",
+  "status": "success",
+  "route": "models/texture",
+  "request": {
+    "input": "2dfc7c43-1c86-49c0-83cb-f3bb8aae9b48",
+    "model": "v3.5-20260815",
+    "texture_prompt": {
+      "text": "The same guardian restored in a distant future. Smooth warm pearl white ceramic armor plates on shoulders, breastplate, hip plates, boots, gloves and faceless white android mask. Precise brushed silver alloy edges and subtle champagne gold filigree. Deep muted slate-violet fitted technical fabric at joints and torso. Small luminous blue violet diamond crystal on the chest, two narrow periwinkle eye slits. Restrained clean elegant futuristic game material. Preserve all panel boundaries. No rust, dirt, writing or decals."
+    },
+    "pbr": true,
+    "texture_quality": "standard"
+  },
+  "credits_consumed": 10.0
+}

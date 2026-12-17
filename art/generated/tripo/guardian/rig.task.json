@@ -1,0 +1,12 @@
+{
+  "task_id": "55632739-76c0-4800-b8c8-e3c12e787762",
+  "status": "success",
+  "route": "animations/rig",
+  "request": {
+    "out_format": "glb",
+    "model": "v3.0-20260909",
+    "input": "2dfc7c43-1c86-49c0-83cb-f3bb8aae9b48",
+    "rig_type": "biped"
+  },
+  "credits_consumed": 25.0
+}

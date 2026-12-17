@@ -1,0 +1,13 @@
+{
+  "task_id": "db3f4df0-ec7e-4689-8e9b-47e8a09cf625",
+  "status": "success",
+  "route": "animations/retarget",
+  "request": {
+    "animation": "preset:idle",
+    "export_with_geometry": true,
+    "input": "55632739-76c0-4800-b8c8-e3c12e787762",
+    "animate_in_place": true,
+    "out_format": "glb"
+  },
+  "credits_consumed": 10.0
+}

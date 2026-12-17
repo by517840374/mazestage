@@ -1,0 +1,16 @@
+{
+  "task_id": "2dfc7c43-1c86-49c0-83cb-f3bb8aae9b48",
+  "status": "success",
+  "route": "generation/text-to-model",
+  "request": {
+    "smart_low_poly": true,
+    "model": "v3.1-20260211",
+    "texture": true,
+    "face_limit": 16000,
+    "texture_quality": "standard",
+    "auto_size": true,
+    "pbr": true,
+    "prompt": "A single original humanoid guardian of a lost celadon civilization. Full body front view, symmetric relaxed A-pose, straight legs slightly apart, arms out 40 degrees from sides, empty gloved hands clear of hips, feet flat. Slender dignified adult 1.9 m. Smooth angular faceless antique bronze mask with two narrow jade eye slits, carved diamond forehead. Layered chamfered pauldrons, elegant muted blue-green patinated bronze and slate armor over charcoal fitted fabric, warm worn brass edge inlays. One small turquoise diamond crystal in a broken circular gold bezel on sternum. Articulated gauntlets, short separate hip armor plates, greaves and boots. Restrained realistic fantasy game art, rich weathering, clean silhouette, natural anatomy. Isolated character, no cape, no weapon, no base, no scenery."
+  },
+  "credits_consumed": 30.0
+}

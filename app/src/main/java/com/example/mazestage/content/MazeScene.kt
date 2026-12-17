@@ -27,8 +27,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private const val DEMO_GATE_ASSET = "asset://models/now_vine_gate_h_weathered.glb"
-private const val DEMO_GATE_TAG = "MazeStage"
+private const val SCENE_TAG = "MazeStage"
 private const val FORECOURT_WALL_HEIGHT = 2.4f
 private const val FORECOURT_WALL_THICKNESS = 0.22f
 private const val FLOOR_TILE_CENTER_Y = -0.06f
@@ -38,6 +37,7 @@ internal enum class MazeLayerTheme(
     val label: String,
     val wallAsset: String,
     val floorAsset: String,
+    val plateAsset: String,
     val skyAsset: String,
     val ground: Color4,
     val ceiling: Color4,
@@ -50,6 +50,7 @@ internal enum class MazeLayerTheme(
         "青藤青石",
         "textures/now_ancient_wall.png",
         "textures/now_stone_floor.png",
+        "textures/now_plate.png",
         "textures/now_celadon_sky.png",
         Color4(0.31f, 0.36f, 0.34f, 1f),
         Color4(0.35f, 0.41f, 0.39f, 1f),
@@ -60,6 +61,7 @@ internal enum class MazeLayerTheme(
         "灰紫梦核",
         "textures/future_inlaid_wall.png",
         "textures/future_inlaid_floor.png",
+        "textures/future_plate.png",
         "textures/future_violet_sky.png",
         Color4(0.44f, 0.46f, 0.56f, 1f),
         Color4(0.51f, 0.52f, 0.61f, 1f),
@@ -110,7 +112,7 @@ private class MazeTextureCache {
         // Materials may release local resources when a layer is destroyed.
         val texture = TextureResource.load(asset).also { it.toGlobal() }
         textures[asset] = texture
-        Log.i(DEMO_GATE_TAG, "texture_cache_miss asset=$asset load_ms=${SystemClock.elapsedRealtime() - started}")
+        Log.i(SCENE_TAG, "texture_cache_miss asset=$asset load_ms=${SystemClock.elapsedRealtime() - started}")
         return texture
     }
 
@@ -136,6 +138,7 @@ private class MazeLayerScene private constructor(
     private val layer: MazeLayer,
     private val heightProfile: MazeHeightProfile,
     private val authoredOffsetZ: Float,
+    private val frame: Entity,
     private val g1: Entity,
     private val w2Left: Entity,
     private val w2Right: Entity,
@@ -146,13 +149,14 @@ private class MazeLayerScene private constructor(
     private val exitMarker: Entity,
     private val routeMarkers: MutableMap<String, Entity>,
     private val dynamicWalls: MutableMap<String, Entity>,
-    private val crossLayerHintMarkers: MutableMap<String, Entity>,
+    private val crossLayerHintMarkers: MutableMap<String, CrossLayerHintMarker>,
     private val deferredWalls: Boolean,
     private var deferredWallsReady: Boolean,
     private val textureCache: MazeTextureCache,
 ) {
     private val theme = MazeLayerTheme.forLayer(layer)
     private val starMarkers = mutableMapOf<String, Entity>()
+    private val starAnchors = mutableMapOf<String, Entity>()
     private val trailMarkers = mutableMapOf<MazeCell, Entity>()
 
     fun showTrail(visited: Set<MazeCell>) {
@@ -177,11 +181,9 @@ private class MazeLayerScene private constructor(
         for (cell in geometry.layout.stars) {
             val id = MazeLogicalCells.cellKey(cell)
             val marker = starMarkers.getOrPut(id) {
-                val anchor = Entity().apply {
-                    setName("star_$id")
-                    components[TransformComponent::class.java]?.position = Vector3(cell.center.x, 1.12f, cell.center.z)
-                }
+                val anchor = Entity().apply { setName("star_$id") }
                 contentRoot.addChild(anchor)
+                starAnchors[id] = anchor
                 val origin = Vector3(0f, 0f, 0f)
                 val violet = Color4(0.62f, 0.16f, 1f, 1f)
                 val glint = Color4(0.95f, 0.76f, 1f, 1f)
@@ -192,6 +194,8 @@ private class MazeLayerScene private constructor(
                 addBox(anchor, "star_vertical", Vector3(0.045f, 0.51f, 0.045f), origin, glint)
                 addBox(anchor, "star_horizontal", Vector3(0.43f, 0.045f, 0.045f), origin, glint)
                 addBox(anchor, "star_depth", Vector3(0.045f, 0.045f, 0.43f), origin, glint)
+                anchor.components[TransformComponent::class.java]?.position =
+                    Vector3(cell.center.x, 1.12f, cell.center.z)
                 anchor
             }
             marker.enabled = id !in collected
@@ -200,33 +204,26 @@ private class MazeLayerScene private constructor(
 
     var worldYaw: Quat? = null
         private set
-    private var demoGate: Entity? = null
+
+    fun showEntrance(models: MazeEntranceModels) {
+        models.attach(layer, contentRoot, geometry.entrance, heightProfile, frame)
+    }
 
     /**
-     * Loads the low-cost Tripo demo asset without changing the deterministic
-     * maze geometry. The asset is deliberately an entrance-side decoration:
-     * collision, gates and the traversable opening remain code-owned.
+     * Hand the live layer's trigger markers to [MazeTriggerProps]. The props
+     * parent themselves under [contentRoot] and hide the marker they replace.
      */
-    suspend fun loadDemoGateAsset() {
-        if (demoGate != null) return
-        val model = try {
-            Entity.loadSuspend(DEMO_GATE_ASSET)
-        } catch (cause: Throwable) {
-            Log.w(DEMO_GATE_TAG, "Optional demo gate failed to load", cause)
-            return
-        }
-        model.setName("demo_weathered_vine_gate")
-        val doorway = geometry.entrance.doorway
-        // Keep the approach corridor open: the prop sits on the side opposite
-        // the left/right spawn marker and never becomes the entrance collider.
-        val sideOffset = if (geometry.entrance.side == EntranceSide.LEFT) 1.45f else -1.45f
-        model.components[TransformComponent::class.java]?.position = Vector3(
-            doorway.x + sideOffset,
-            1.25f,
-            doorway.z + 0.35f + authoredOffsetZ,
+    fun showTriggerProps(props: MazeTriggerProps) {
+        props.attach(
+            layer = layer,
+            root = contentRoot,
+            geometry = geometry,
+            steleTargets = crossLayerHintMarkers.mapValues { it.value.targetNode },
+            key = key,
+            exit = exitMarker,
+            stars = starAnchors.toMap(),
+            steles = crossLayerHintMarkers.mapValues { it.value.marker },
         )
-        root.addChild(model)
-        demoGate = model
     }
 
     /** Keep the user's current gaze fixed while turning the maze's local -Z toward it. */
@@ -325,10 +322,7 @@ private class MazeLayerScene private constructor(
             ensureCrossLayerHintMarkers()
         }
         crossLayerHintMarkers.forEach { (id, marker) ->
-            val hintId = MazeCrossLayerPlan.links(geometry.layout)
-                .firstOrNull { it.id == id }?.hintId
-            marker.enabled = layer == MazeLayer.FUTURE &&
-                (id in linkStates || (hintId != null && hintId in discoveredHints))
+            marker.marker.enabled = marker.shown(linkStates, discoveredHints, layer)
         }
     }
 
@@ -350,13 +344,21 @@ private class MazeLayerScene private constructor(
         if (crossLayerHintMarkers.isNotEmpty()) return
         MazeCrossLayerPlan.links(geometry.layout).forEach { link ->
             val cell = geometry.layout.safeCells[link.targetNode]
-            crossLayerHintMarkers[link.id] = addBox(
+            val center = cell?.center ?: return@forEach
+            val marker = addBox(
                 contentRoot,
                 "cross_layer_hint_${link.id}",
                 Vector3(0.58f, 0.035f, 0.58f),
-                Vector3(cell?.center?.x ?: 0f, 0.045f, cell?.center?.z ?: 0f),
+                Vector3(center.x, 0.045f, center.z),
                 Color4(0.58f, 0.42f, 1f, 1f),
             ).apply { enabled = false }
+            crossLayerHintMarkers[link.id] = CrossLayerHintMarker(
+                marker = marker,
+                linkId = link.id,
+                targetNode = link.targetNode,
+                cell = cell,
+                hintId = link.hintId,
+            )
         }
     }
 
@@ -405,7 +407,7 @@ private class MazeLayerScene private constructor(
                         resources.attach(parent, tile)
                         if ((index + 1) % 4 == 0) delay(1L)
                     }
-                    Log.i(DEMO_GATE_TAG, "layer_visual_batch layer=$layer ripple_band=$band tiles=${batch.size} " +
+                    Log.i(SCENE_TAG, "layer_visual_batch layer=$layer ripple_band=$band tiles=${batch.size} " +
                         "elapsed_ms=${SystemClock.elapsedRealtime() - buildStarted}")
                 }
                 scan.markBuilt(band)
@@ -456,14 +458,12 @@ private class MazeLayerScene private constructor(
             }
             val doorway = geometry.entrance.doorway
             val spawn = geometry.entrance.spawn
-            val frame = theme.entranceFrame
-            // The only opening has a readable frame, independent of wall texture.
-            addBox(root, "entrance_left_post", Vector3(0.10f, heightProfile.wallHeight, 0.13f),
-                Vector3(doorway.x - ENTRANCE_HALF_WIDTH, heightProfile.wallCenterY, doorway.z), frame)
-            addBox(root, "entrance_right_post", Vector3(0.10f, heightProfile.wallHeight, 0.13f),
-                Vector3(doorway.x + ENTRANCE_HALF_WIDTH, heightProfile.wallCenterY, doorway.z), frame)
-            addBox(root, "entrance_lintel", Vector3(2.1f, 0.13f, 0.13f),
-                Vector3(doorway.x, heightProfile.wallHeight - 0.03f, doorway.z), frame)
+            val frame = Entity().apply {
+                setName("entrance_frame")
+                components[TransformComponent::class.java]?.position = Vector3(doorway.x, 0f, doorway.z)
+            }
+            root.addChild(frame)
+            addEntranceFrame(frame, heightProfile, theme)
 
             fun addGuideSegment(name: String, width: Float, depth: Float, x: Float, z: Float) {
                 val edge = theme.entranceGuideEdge
@@ -504,11 +504,33 @@ private class MazeLayerScene private constructor(
                     val center = geometry.triggerCenters.getValue(trigger)
                     return addBox(root, name, size, Vector3(center.x, y, center.z), color)
                 }
-                marker("plate_p1", MazeTrigger.P1, Vector3(0.9f, 0.025f, 0.7f), 0.005f, gold)
-                marker("plate_p2", MazeTrigger.P2, Vector3(0.9f, 0.025f, 0.7f), 0.005f, gold)
-                marker("plate_p3", MazeTrigger.P3, Vector3(0.9f, 0.025f, 0.7f), 0.005f, gold)
+                val plateTexture = textureCache.get(theme.plateAsset)
+                for (trigger in listOf(MazeTrigger.P1, MazeTrigger.P2, MazeTrigger.P3)) {
+                    val center = geometry.triggerCenters.getValue(trigger)
+                    addBox(root, "plate_${trigger.name.lowercase()}", Vector3(0.9f, 0.025f, 0.7f),
+                        Vector3(center.x, 0.005f, center.z), Color4.WHITE, plateTexture)
+                }
                 val key = marker("memory_key", MazeTrigger.K, Vector3(0.28f, 0.28f, 0.28f), 1.2f, cyan)
                 val exitMarker = marker("exit_marker", MazeTrigger.EXIT, Vector3(0.9f, 0.025f, 0.55f), 0.005f, green)
+                /**
+                 * Move a marker onto the wall behind its cell. The wall plane sits
+                 * 0.94 m from the cell centre, so the marker is pulled half its own
+                 * width back towards the centre and the middle stays walkable.
+                 */
+                fun wallFacing(entity: Entity, trigger: MazeTrigger, y: Float) {
+                    val cell = geometry.layout.triggerCells.getValue(trigger)
+                    val direction = MazeDirection.entries
+                        .firstOrNull { geometry.solidEdge(cell, it) } ?: return
+                    val reach = 0.94f - if (trigger == MazeTrigger.K) 0.14f else 0.28f
+                    val offset = direction
+                    entity.components[TransformComponent::class.java]?.position = Vector3(
+                        cell.center.x + offset.dx * reach, y, cell.center.z + offset.dz * reach,
+                    )
+                }
+                // Park both markers against the wall the player walks in from so
+                // the middle of the dead-end cell stays clear for the prop.
+                wallFacing(key, MazeTrigger.K, 1.2f)
+                wallFacing(exitMarker, MazeTrigger.EXIT, 0.005f)
                 val routeMarkers = mutableMapOf<String, Entity>()
 
                 val leftCenter = geometry.passageCenter(geometry.gatePassage(MazeEdge.H_A))
@@ -519,7 +541,7 @@ private class MazeLayerScene private constructor(
                     Vector3(rightCenter.x, 0.008f, rightCenter.z), gold)
 
                 val dynamicWalls = mutableMapOf<String, Entity>()
-                val crossLayerHintMarkers = mutableMapOf<String, Entity>()
+                val crossLayerHintMarkers = mutableMapOf<String, CrossLayerHintMarker>()
 
                 val authoredOffsetZ = if (layer == MazeLayer.NOW) 0f else -900f
                 val layerRoot = Entity().apply { setName("maze_layer_${layer.name.lowercase()}") }
@@ -527,7 +549,7 @@ private class MazeLayerScene private constructor(
                     Vector3(0f, 0f, authoredOffsetZ)
                 layerRoot.addChild(root)
                 return MazeLayerScene(
-                    layerRoot, root, geometry, layer, heightProfile, authoredOffsetZ, g1, left, right, g3, key,
+                    layerRoot, root, geometry, layer, heightProfile, authoredOffsetZ, frame, g1, left, right, g3, key,
                     leftHint, rightHint, exitMarker, routeMarkers, dynamicWalls,
                     crossLayerHintMarkers, deferWalls, !deferWalls, textureCache,
                 )
@@ -548,6 +570,8 @@ class MazeScene private constructor(
     private var state = MazeState.T0
     private var linkStates: Set<String> = emptySet()
     private var discoveredHints: Set<String> = emptySet()
+    private val entranceModels = MazeEntranceModels()
+    private val triggerProps = MazeTriggerProps()
     private var disposed = false
     private var collectedStars: Set<String> = emptySet()
     private var trail: Set<MazeCell> = emptySet()
@@ -568,6 +592,7 @@ class MazeScene private constructor(
 
     fun setCollectedStars(next: Set<String>) {
         collectedStars = next.toSet()
+        triggerProps.setCollectedStars(collectedStars)
         layers.values.forEach { it.setCollectedStars(collectedStars) }
     }
 
@@ -598,7 +623,7 @@ class MazeScene private constructor(
                 mist = anchor
             } catch (failure: RuntimeException) {
                 anchor.destroy(true)
-                Log.w(DEMO_GATE_TAG, "distance_mist_unavailable", failure)
+                Log.w(SCENE_TAG, "distance_mist_unavailable", failure)
             }
         }
         mist?.enabled = enabled
@@ -615,13 +640,16 @@ class MazeScene private constructor(
         val target = active.toggled()
         val theme = MazeLayerTheme.forLayer(target)
         val started = SystemClock.elapsedRealtime()
-        textureCache.prewarm(listOfNotNull(theme.skyAsset, theme.wallAsset, theme.floorAsset, theme.wallAccentAsset))
-        Log.i(DEMO_GATE_TAG, "texture_prewarm layer=$target elapsed_ms=${SystemClock.elapsedRealtime() - started}")
+        textureCache.prewarm(listOfNotNull(theme.skyAsset, theme.wallAsset, theme.floorAsset,
+            theme.plateAsset, theme.wallAccentAsset))
+        Log.i(SCENE_TAG, "texture_prewarm layer=$target elapsed_ms=${SystemClock.elapsedRealtime() - started}")
     }
 
     fun dispose() {
         if (disposed) return
         disposed = true
+        entranceModels.close()
+        triggerProps.close()
         root.destroy(true)
         textureCache.close()
     }
@@ -634,6 +662,8 @@ class MazeScene private constructor(
         // the logical NOW/FUTURE geometry and checkpoint state separately, so
         // rebuilding the inactive visual tree does not lose gameplay state.
         if (active != layer) {
+            entranceModels.detach()
+            triggerProps.detach()
             layers.remove(active)?.root?.destroy(true)
         }
         val buildStarted = SystemClock.elapsedRealtime()
@@ -651,13 +681,15 @@ class MazeScene private constructor(
             scene.root.enabled = candidate == layer
         }
         val scene = requireNotNull(layers[layer])
+        scene.showEntrance(entranceModels)
+        scene.showTriggerProps(triggerProps)
         scene.setGates(gates[0], gates[1], gates[2], gates[3])
         scene.applyState(state)
         scene.syncPassageWalls()
         scene.setCollectedStars(collectedStars)
         scene.showTrail(trail)
         scene.setCrossLayerState(linkStates, discoveredHints)
-        Log.i(DEMO_GATE_TAG, "layer_visual_ready layer=$layer build_ms=${SystemClock.elapsedRealtime() - buildStarted} resident_layers=${layers.size}")
+        Log.i(SCENE_TAG, "layer_visual_ready layer=$layer build_ms=${SystemClock.elapsedRealtime() - buildStarted} resident_layers=${layers.size}")
     }
 
     /**
@@ -674,6 +706,8 @@ class MazeScene private constructor(
         if (active == layer) return
         val buildStarted = SystemClock.elapsedRealtime()
         val heading = activeScene().worldYaw
+        entranceModels.detach()
+        triggerProps.detach()
         showLayerSky(layer)
         layers.remove(active)?.root?.destroy(true)
         val created = requireNotNull(layerFactories[layer]?.invoke()) {
@@ -685,7 +719,7 @@ class MazeScene private constructor(
         active = layer
         if (heading != null) created.setHeading(heading) else headRotation?.let(created::alignToHeadset)
         headPosition?.let { created.placeForPlayer(it.x, it.z, player) }
-        Log.i(DEMO_GATE_TAG, "layer_visual_shell_ready layer=$layer resident_layers=${layers.size}")
+        Log.i(SCENE_TAG, "layer_visual_shell_ready layer=$layer resident_layers=${layers.size}")
         created.setGates(gates[0], gates[1], gates[2], gates[3])
         created.applyState(state)
         created.syncPassageWalls()
@@ -696,12 +730,12 @@ class MazeScene private constructor(
         switchAnchor = player
         created.root.enabled = true
         val scanStarted = SystemClock.elapsedRealtime()
-        Log.i(DEMO_GATE_TAG, "layer_scan_started layer=$layer mode=ripple")
+        Log.i(SCENE_TAG, "layer_scan_started layer=$layer mode=ripple")
         try {
             coroutineScope {
                 val wave = launch { scan.play() }
                 created.populateDeferredWallsBatched(scan)
-                Log.i(DEMO_GATE_TAG, "layer_scan_geometry_ready layer=$layer elapsed_ms=${SystemClock.elapsedRealtime() - buildStarted}")
+                Log.i(SCENE_TAG, "layer_scan_geometry_ready layer=$layer elapsed_ms=${SystemClock.elapsedRealtime() - buildStarted}")
                 scan.finishBuilding()
                 wave.join()
             }
@@ -709,8 +743,10 @@ class MazeScene private constructor(
             switchAnchor = null
         }
         created.revealCoreEntities()
-        Log.i(DEMO_GATE_TAG, "layer_scan_finished layer=$layer elapsed_ms=${SystemClock.elapsedRealtime() - scanStarted}")
-        Log.i(DEMO_GATE_TAG, "layer_visual_ready layer=$layer build_ms=${SystemClock.elapsedRealtime() - buildStarted} resident_layers=${layers.size}")
+        created.showEntrance(entranceModels)
+        created.showTriggerProps(triggerProps)
+        Log.i(SCENE_TAG, "layer_scan_finished layer=$layer elapsed_ms=${SystemClock.elapsedRealtime() - scanStarted}")
+        Log.i(SCENE_TAG, "layer_visual_ready layer=$layer build_ms=${SystemClock.elapsedRealtime() - buildStarted} resident_layers=${layers.size}")
     }
 
     private var switchAnchor: MazePoint? = null
@@ -743,6 +779,7 @@ class MazeScene private constructor(
 
     fun applyState(next: MazeState) {
         state = next
+        triggerProps.setState(next)
         layers.values.forEach { it.applyState(next) }
     }
 
@@ -756,15 +793,19 @@ class MazeScene private constructor(
     ) {
         linkStates = nextLinks.toSet()
         discoveredHints = nextHints.toSet()
+        triggerProps.setDiscoveredHints(discoveredHints)
         layers.values.forEach { it.setCrossLayerState(linkStates, discoveredHints) }
     }
 
-    suspend fun loadDemoGateAssets() {
-        // Only the NOW stone gate exists in the current asset chain. FUTURE
-        // deliberately keeps its procedural phase-colored frame until a
-        // matching future_phase_gate asset is generated and reviewed.
-        layers[MazeLayer.NOW]?.loadDemoGateAsset()
+    suspend fun loadEntranceModels() = entranceModels.load(active)
+
+    /** Props load after the entrance models so the first frame is not doubled. */
+    suspend fun loadTriggerProps() {
+        triggerProps.load()
+        layers.values.forEach { it.showTriggerProps(triggerProps) }
     }
+
+    fun animateEntrance(playing: Boolean) = entranceModels.setPlaying(playing)
 
     private fun activeScene(): MazeLayerScene = requireNotNull(layers[active])
 
@@ -809,6 +850,21 @@ class MazeScene private constructor(
             )
         }
     }
+}
+
+/**
+ * A cross-layer hint marker. The link id and the target node decide whether it
+ * shows, and the cell lets [MazeTriggerProps] stand the stele in the same spot.
+ */
+private class CrossLayerHintMarker(
+    val marker: Entity,
+    val linkId: String,
+    val targetNode: MazeNode,
+    val cell: MazeCell,
+    val hintId: String,
+) {
+    fun shown(linkStates: Set<String>, discoveredHints: Set<String>, layer: MazeLayer): Boolean =
+        layer == MazeLayer.FUTURE && (linkId in linkStates || hintId in discoveredHints)
 }
 
 /** A virtual sky that keeps the Full Stage readable while the safety system is idle. */
@@ -1131,6 +1187,33 @@ private inline fun forFloorTile(
     }
 }
 
+/** Keep the full doorway clear. Both eras use the same jambs and diamond inlays. */
+private fun addEntranceFrame(root: Entity, profile: MazeHeightProfile, theme: MazeLayerTheme) {
+    val future = theme == MazeLayerTheme.FUTURE
+    val casing = if (future) Color4(0.75f, 0.76f, 0.79f, 1f) else Color4(0.12f, 0.23f, 0.21f, 1f)
+    val trim = if (future) Color4(0.23f, 0.25f, 0.35f, 1f) else Color4(0.52f, 0.34f, 0.17f, 1f)
+    val diamond = Quat(Vector3(0f, 0f, 1f), (Math.PI / 4).toFloat())
+    val width = 0.24f
+    for ((side, sign) in listOf("left" to -1f, "right" to 1f)) {
+        val x = sign * (ENTRANCE_HALF_WIDTH + width / 2f)
+        val post = addBox(root, "entrance_${side}_post", Vector3(width, profile.wallHeight, 0.23f),
+            Vector3(x, profile.wallCenterY, 0f), casing)
+        addBox(post, "inlay", Vector3(0.06f, profile.wallHeight - 0.2f, 0.24f),
+            Vector3(0f, 0f, 0f), trim)
+        addBox(post, "guide", Vector3(0.027f, profile.wallHeight - 0.3f, 0.25f),
+            Vector3(0f, 0f, 0f), theme.entranceFrame)
+        for (height in listOf(1.24f, 2.425f)) {
+            val joint = addBox(post, "joint_$height", Vector3(0.16f, 0.16f, 0.26f),
+                Vector3(0f, height - profile.wallCenterY, 0f), trim)
+            joint.components[TransformComponent::class.java]?.setQuaternion(diamond)
+            addBox(joint, "crystal", Vector3(0.085f, 0.085f, 0.27f), Vector3(0f, 0f, 0f), theme.entranceFrame)
+        }
+    }
+    val lintel = addBox(root, "entrance_lintel", Vector3(2f * ENTRANCE_HALF_WIDTH, 0.22f, 0.23f),
+        Vector3(0f, profile.wallHeight - 0.11f, 0f), casing)
+    addBox(lintel, "inlay", Vector3(2f * ENTRANCE_HALF_WIDTH, 0.04f, 0.24f), Vector3(0f, 0f, 0f), trim)
+}
+
 private fun addBox(
     root: Entity, name: String, size: Vector3, position: Vector3, color: Color4,
     texture: TextureResource? = null,
@@ -1159,3 +1242,5 @@ private fun attachBox(
     }
     root.addChild(this)
 }
+
+
