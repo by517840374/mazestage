@@ -1202,7 +1202,7 @@ private fun ControlSettings(controls: MazeControls) {
         Button(enabled = !controls.requesting, onClick = { controls.setHands(false) }) { Text("仅用手柄或按钮") }
     }
     Spacer(Modifier.height(8.dp))
-    if (!controls.handsEnabled) Text("请开启头显手部追踪，并在系统应用权限中允许 MazeStage 访问。")
+    if (!controls.handsEnabled) Text("请开启头显手部追踪，并在系统应用权限中允许「MazeShift · 时隙迷宫」访问。")
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(enabled = controls.smoothTurning, onClick = { controls.selectSmoothTurning(false) }) {
             Text(if (controls.smoothTurning) "分段转向" else "已选 · 分段 30°")
@@ -1241,7 +1241,7 @@ private enum class HelpTopic(val label: String, vararg val lines: String) {
     TROUBLESHOOTING(
         "手势没反应",
         "在档案、准备出发或关内点「控制设置」。手势开启后会自动记住。",
-        "若曾拒绝授权，在头显的应用权限里为 MazeStage 允许手部追踪。",
+        "若曾拒绝授权，在头显的应用权限里为「MazeShift · 时隙迷宫」允许手部追踪。",
         "展开「移动与设置」，看向前方，点「前进一步」试走。",
         "切层、退出帮助或追踪中断后，先在视野内张开手，再重新捏合。",
         "右手切层时食指要离开拇指。每次只切一层，也可以直接点切层按钮。",

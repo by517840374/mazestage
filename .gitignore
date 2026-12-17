@@ -49,3 +49,4 @@ google-services.json
 
 # PowerShell module analysis cache written into the workdir by the agent shell
 /Microsoft/
+.vibelab/

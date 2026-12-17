@@ -1,0 +1,33 @@
+app:
+  id: "7720259989067300864"
+  name: "MazeShift · 时隙迷宫"
+  slogan: "站在原地，切换时空。刚才挡住你的墙，下一刻就是路。"
+  description: |-
+    【PICO Space Program 参赛作品】
+    石门后的蓝墙挡住了去路。试着留在原地，切换到未来。青石变成白色镶金的墙面，眼前的走廊也有了新的出口。
+
+    在这座第一人称空间迷宫里，你可以往返于现在和未来。踩下踏板、找到记忆钥匙，再去未来读懂亮起的碑文。切回现在，看看哪条支路已经打开。
+
+    第一次来，可以选择「首次体验」跟随引导解谜。熟悉两层迷宫后，试试随机挑战，或新建档案保存探索进度。沿途留意墙上的轴承，寻找隐藏近路，收集三颗紫星。抵达出口后，还能在立体地图上回看自己走过的路。
+
+    支持手柄、手势和面板操作，可调节移动速度与转向方式。
+  tags: [ vibelab_server_vibe_app_tag_casual_puzzle ]
+  category: game
+  icon: art/vibelab/icon.png
+  landscape: art/vibelab/cover.jpg
+  detail_images:
+    - art/vibelab/now.jpg
+    - art/vibelab/future.jpg
+  videos: []
+version:
+  name: "1.0.0"
+  notes: "首发版本。包含双时空迷宫、首次体验引导、随机挑战、个人档案、紫星收集和立体路线回顾。"
+  review_notes: "进入「首次体验 · 有引导」，选择「从入口进入」。沿地面引导线前进，遇蓝墙切到未来，遇橙墙切回现在。使用左摇杆移动、右手柄 A 键切层，也可展开「移动与设置」使用转向与前进按钮。"
+build:
+  repo_url: https://github.com/by517840374/mazestage
+  repo_visibility: public
+  tech_stack: android_spatial
+  ai_tool: Codex
+  ai_model: GPT-6
+  features: [ hand_tracking, controller_support ]
+  teammates: []
