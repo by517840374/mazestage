@@ -19,7 +19,10 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** The gate and floating ornaments belong to the session, outside the disposable ripple bands. */
-internal class MazeEntranceModels : AutoCloseable {
+internal class MazeEntranceModels(
+    private val createGuide: (MazeLayer, MazeEntrance) -> EntranceGuide,
+) : AutoCloseable {
+    private val guides = mutableMapOf<MazeLayer, EntranceGuide>()
     private data class Mount(
         val layer: MazeLayer, val root: Entity, val entrance: MazeEntrance,
         val height: MazeHeightProfile, val fallback: Entity,
@@ -75,6 +78,9 @@ internal class MazeEntranceModels : AutoCloseable {
         bindGate(target)
         val ornament = ornaments.getOrPut(layer) { createAstrolabe(layer) }
         root.addChild(ornament.root)
+        val guide = guides.getOrPut(layer) { createGuide(layer, entrance) }
+        root.addChild(guide.root)
+        guide.update(time)
         place(target, ornament)
     }
 
@@ -86,6 +92,7 @@ internal class MazeEntranceModels : AutoCloseable {
         val target = mount ?: return
         if (!playing) return
         time += seconds
+        guides.getValue(target.layer).update(time)
         place(target, ornaments.getValue(target.layer))
     }
 
@@ -102,6 +109,7 @@ internal class MazeEntranceModels : AutoCloseable {
     fun detach() {
         val old = mount ?: return
         mount = null
+        guides[old.layer]?.let { old.root.removeChild(it.root) }
         ornaments[old.layer]?.let { old.root.removeChild(it.root) }
         if (old.layer == MazeLayer.FUTURE) gate?.let { old.root.removeChild(it) }
     }
@@ -112,6 +120,8 @@ internal class MazeEntranceModels : AutoCloseable {
         gate?.destroy(true)
         ornaments.values.forEach { it.root.destroy(true) }
         ornaments.clear()
+        guides.values.forEach { it.root.destroy(true) }
+        guides.clear()
     }
 }
 

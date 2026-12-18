@@ -70,8 +70,8 @@ internal enum class MazeLayerTheme(
     val ceiling: Color4,
     val entranceFrame: Color4,
     val wallAccentAsset: String? = null,
-    val entranceGuide: Color4 = entranceFrame,
-    val entranceGuideEdge: Color4? = null,
+    val entranceGuide: Color4,
+    val entranceGuideEdge: Color4,
     /** Albedo lift for wall tiles on the PBR path. */
     val surfaceLift: Float = 1.0f,
     /** Albedo lift for floor tiles on the PBR path. */
@@ -91,6 +91,8 @@ internal enum class MazeLayerTheme(
         Color4(0.35f, 0.41f, 0.39f, 1f),
         Color4(0.46f, 0.68f, 0.60f, 1f),
         "textures/now_ivy_wall.png",
+        entranceGuide = Color4(0.12f, 0.49f, 0.43f, 1f),
+        entranceGuideEdge = Color4(0.68f, 0.46f, 0.21f, 1f),
         surfaceLift = 1.85f,
         surfaceRoughness = 0.85f,
     ),
@@ -103,7 +105,7 @@ internal enum class MazeLayerTheme(
         Color4(0.44f, 0.46f, 0.56f, 1f),
         Color4(0.51f, 0.52f, 0.61f, 1f),
         Color4(0.65f, 0.57f, 0.79f, 1f),
-        entranceGuide = Color4(0.86f, 0.85f, 0.82f, 1f),
+        entranceGuide = Color4(0.40f, 0.32f, 0.64f, 1f),
         entranceGuideEdge = Color4(0.89f, 0.64f, 0.27f, 1f),
         floorLift = 1.18f,
         surfaceRoughness = 0.55f,
@@ -193,6 +195,80 @@ private class MazeSceneResources {
         boxes.clear()
         textures.values.forEach { it.close() }
         textures.clear()
+    }
+}
+
+/** A pair of chasing lights shares one distance coordinate across both legs of the inlay. */
+internal class EntranceGuide(entrance: MazeEntrance, theme: MazeLayerTheme,
+    box: (Entity, String, Vector3, Vector3, Color4, TextureResource?) -> Entity,
+) {
+    val root = Entity().apply { setName("entrance_guide") }
+    private val spawn = entrance.spawn
+    private val door = entrance.doorway
+    private val bend = abs(door.x - spawn.x)
+    private val length = bend + abs(door.z - spawn.z)
+    private val paving = FLOOR_TILE_CENTER_Y + FLOOR_TILE_THICKNESS / 2f
+    private val streaks = mutableListOf<Streak>()
+
+    private class Streak(
+        val entity: Entity, val transform: TransformComponent, val horizontal: Boolean, val offset: Float,
+        val span: Float, val width: Float,
+    )
+
+    init {
+        val future = theme == MazeLayerTheme.FUTURE
+        val bright = if (future) Color4(0.86f, 0.74f, 1f, 1f) else Color4(0.39f, 1f, 0.83f, 1f)
+        val fade = if (future) Color4(0.64f, 0.49f, 0.94f, 1f) else Color4(0.19f, 0.77f, 0.65f, 1f)
+        for (horizontal in listOf(true, false)) {
+            val run = if (horizontal) bend else length - bend
+            if (run < 0.001f) continue
+            val centerX = if (horizontal) (spawn.x + door.x) / 2f else door.x
+            val centerZ = if (horizontal) spawn.z else (spawn.z + door.z) / 2f
+            val name = if (horizontal) "guide_cross" else "guide_forward"
+            fun rail(label: String, width: Float, height: Float, color: Color4) {
+                val size = if (horizontal) Vector3(run, height, width) else Vector3(width, height, run)
+                box(root, name + label, size, Vector3(centerX, paving, centerZ), color, null)
+            }
+            rail("_rim", 0.115f, 0.008f, theme.entranceGuideEdge)
+            rail("_channel", 0.088f, 0.014f, theme.entranceGuide)
+            fun streak(offset: Float, span: Float, width: Float, color: Color4) {
+                val model = box(root, name + streaks.size, Vector3(1f, 0.004f, 1f), Vector3.ZERO, color, null)
+                val transform = requireNotNull(model.components[TransformComponent::class.java])
+                streaks.add(Streak(model, transform, horizontal, offset, span, width))
+            }
+            repeat(2) { index ->
+                val start = index * (length + 1f) / 2f
+                streak(start, 0.18f, 0.084f, Color4.WHITE)
+                streak(start + 0.18f, 0.34f, 0.057f, bright)
+                streak(start + 0.52f, 0.48f, 0.031f, fade)
+            }
+        }
+    }
+
+    fun update(seconds: Float) {
+        val cycle = length + 1f
+        for (part in streaks) {
+            val head = (cycle * (1f + (seconds % 4f) / 4f) - part.offset) % cycle
+            val start = if (part.horizontal) 0f else bend
+            val end = if (part.horizontal) bend else length
+            val from = maxOf(start, head - part.span)
+            val to = minOf(end, head)
+            if (to <= from) {
+                if (part.entity.enabled) part.entity.enabled = false
+                continue
+            }
+            if (!part.entity.enabled) part.entity.enabled = true
+            val middle = (from + to) * 0.5f
+            val y = paving + 0.011f
+            if (part.horizontal) {
+                part.transform.position = Vector3(spawn.x + (door.x - spawn.x) * middle / bend, y, spawn.z)
+                part.transform.scaleVector = Vector3(to - from, 1f, part.width)
+            } else {
+                val z = spawn.z + (door.z - spawn.z) * (middle - bend) / (length - bend)
+                part.transform.position = Vector3(door.x, y, z)
+                part.transform.scaleVector = Vector3(part.width, 1f, to - from)
+            }
+        }
     }
 }
 
@@ -597,33 +673,12 @@ private class MazeLayerScene private constructor(
                 addLayerSurfaces(root, geometry, heightProfile, theme, assets)
             }
             val doorway = geometry.entrance.doorway
-            val spawn = geometry.entrance.spawn
             val frame = Entity().apply {
                 setName("entrance_frame")
                 components[TransformComponent::class.java]?.position = Vector3(doorway.x, 0f, doorway.z)
             }
             root.addChild(frame)
             addEntranceFrame(assets, frame, heightProfile, theme)
-
-            fun addGuideSegment(name: String, width: Float, depth: Float, x: Float, z: Float) {
-                val edge = theme.entranceGuideEdge
-                if (edge == null) {
-                    assets.addBox(root, name, Vector3(width, 0.018f, depth), Vector3(x, 0.008f, z), theme.entranceGuide)
-                    return
-                }
-                // Set the 8 mm rim just above the paving and the inlay 2 mm above the rim.
-                val pavingY = FLOOR_TILE_CENTER_Y + FLOOR_TILE_THICKNESS / 2f
-                assets.addBox(root, "${name}_edge", Vector3(width + 0.016f, 0.004f, depth + 0.016f),
-                    Vector3(x, pavingY, z), edge)
-                assets.addBox(root, name, Vector3(width, 0.006f, depth), Vector3(x, pavingY + 0.001f, z), theme.entranceGuide)
-            }
-
-            val lateralLength = kotlin.math.abs(doorway.x - spawn.x)
-            if (lateralLength > 0.05f) addGuideSegment("entrance_guide_lateral",
-                lateralLength, 0.055f, (doorway.x + spawn.x) / 2f, spawn.z)
-            val forwardLength = kotlin.math.abs(doorway.z - spawn.z)
-            if (forwardLength > 0.05f) addGuideSegment("entrance_guide_forward",
-                0.055f, forwardLength, doorway.x, (doorway.z + spawn.z) / 2f)
 
             fun gate(edge: MazeEdge, name: String, color: Color4, textured: Boolean = false): Entity {
                 val passage = geometry.gatePassage(edge)
@@ -710,7 +765,9 @@ class MazeScene private constructor(
     private var state = MazeState.T0
     private var linkStates: Set<String> = emptySet()
     private var discoveredHints: Set<String> = emptySet()
-    private val entranceModels = MazeEntranceModels()
+    private val entranceModels = MazeEntranceModels { layer, entrance ->
+        EntranceGuide(entrance, MazeLayerTheme.forLayer(layer), assets::addBox)
+    }
     private val triggerProps = MazeTriggerProps()
     private var disposed = false
     private var collectedStars: Set<String> = emptySet()
