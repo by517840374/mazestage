@@ -40,7 +40,6 @@ internal class MazeTriggerProps : AutoCloseable {
 
     private class Loaded(val anchor: Entity) {
         var mounted = false
-        var shadow: Entity? = null
     }
 
     private val models = mutableMapOf<Prop, Loaded>()
@@ -66,6 +65,15 @@ internal class MazeTriggerProps : AutoCloseable {
                     error("Could not parent ${prop.asset}")
                 }
                 anchor.components[TransformComponent::class.java]?.position = Vector3(0f, prop.hover, 0f)
+                if (prop.shadowRadius > 0f) {
+                    val shadow = Entity().apply { setName("prop_shadow_${prop.asset}") }
+                    anchor.addChild(shadow)
+                    shadow.components[TransformComponent::class.java]?.apply {
+                        position = Vector3(0f, 0.02f - prop.hover, 0f)
+                        scaleVector = Vector3(prop.shadowRadius, 1f, prop.shadowRadius)
+                    }
+                    shadow.components.set(GroundShadowComponent(true, true))
+                }
                 models[prop] = Loaded(anchor)
                 Log.i(TAG, "trigger_prop_loaded asset=${prop.asset} hover=${prop.hover}")
             } catch (cancelled: CancellationException) {
@@ -102,22 +110,12 @@ internal class MazeTriggerProps : AutoCloseable {
                     return
                 }
                 loaded.mounted = true
-                if (prop.shadowRadius > 0f) {
-                    val shadow = Entity().apply { setName("prop_shadow_${prop.asset}") }
-                    parent.addChild(shadow)
-                    shadow.components.set(GroundShadowComponent(true, true))
-                    loaded.shadow = shadow
-                }
             }
             val wall = wallDirection(geometry, cell, prop)
             val placed = position(cell, prop, wall)
             transform.position = placed
             transform.setQuaternion(Quat(Vector3(0f, 1f, 0f), facingYaw(wall) * PI.toFloat() / 180f))
             anchor.enabled = true
-            loaded.shadow?.components[TransformComponent::class.java]?.apply {
-                this.position = Vector3(placed.x, 0.02f, placed.z)
-                scaleVector = Vector3(prop.shadowRadius, 1f, prop.shadowRadius)
-            }
             marker.enabled = false
         }
         place(Prop.KEY, triggers[MazeTrigger.K], key)

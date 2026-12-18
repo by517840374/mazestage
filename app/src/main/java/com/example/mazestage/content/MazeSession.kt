@@ -201,6 +201,16 @@ internal class MazeSession(
     var switchBlockedByWall = false
         private set
 
+    internal fun restoreAfterShot(heading: Quat) {
+        scene.setActiveLayer(activeLayer)
+        scene.setGates(g1Open, leftOpen, rightOpen, g3Open)
+        scene.applyState(model.state)
+        scene.setCrossLayerState(activeLinkStates, discoveredHints)
+        scene.setHeading(heading)
+        physical = null
+        latestHeadsetPosition = null
+    }
+
     suspend fun toggleLayer(): Boolean = switchLayer(replay = false)
 
     private fun switchAvailable(replay: Boolean) = !model.completed && transition == null &&

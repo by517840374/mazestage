@@ -783,8 +783,15 @@ private fun MazeRuntime(
     var runtimeHintCount by remember(session) { mutableStateOf(session.discoveredHintCount) }
     var runtimeEffectCount by remember(session) { mutableStateOf(session.openedEffectCount) }
     var runtimeStars by remember(session) { mutableStateOf(session.collectedStarCount) }
-    LaunchedEffect(session, controls.mistEnabled) { session.scene.setMist(controls.mistEnabled) }
     var pendingCommand by remember(session) { mutableStateOf<MazeCommand?>(null) }
+    // In normal play the debug camera stays at the identity transform.
+    val camera = remember(session) { if (BuildConfig.DEBUG) Entity() else null }
+    val pitch = remember(session) { if (BuildConfig.DEBUG) Entity() else null }
+    val rig = remember(session) { if (BuildConfig.DEBUG) Entity() else null }
+    var shooting by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(session, controls.mistEnabled, shooting) {
+        session.scene.setMist(controls.mistEnabled && !shooting)
+    }
     var showingHelp by remember(session) { mutableStateOf(false) }
     var debugReplayRunning by remember(session) { mutableStateOf(false) }
     var debugReplayStatus by remember(session) {
@@ -795,7 +802,7 @@ private fun MazeRuntime(
     val hands = remember(session) { MazeHandInput() }
     val step = remember(session) { MazeStepInput() }
     val focused by LocalSpatialContainerStateManager.current.isFocused
-    val tracking by rememberUpdatedState(controls.handsEnabled && focused && playingState &&
+    val tracking by rememberUpdatedState(controls.handsEnabled && focused && playingState && !shooting &&
         pendingCommand == null && !debugReplayRunning && !session.model.completed)
     LaunchedEffect(session, focused, showingHelp, showingSettings, finished,
         controls.muted, controls.ambience, controls.effects) {
@@ -933,7 +940,7 @@ private fun MazeRuntime(
             Log.i("MazeStage", "input_command source=$source command=$command applied=$applied layer=${session.activeLayer} " +
                 "state=${session.model.state} command_ms=${SystemClock.elapsedRealtime() - received}")
         }
-        if (!focused || !playingState || pendingCommand != null || hands.palm.preview != null) {
+        if (shooting || !focused || !playingState || pendingCommand != null || hands.palm.preview != null) {
             report(false)
             return
         }
@@ -981,21 +988,11 @@ private fun MazeRuntime(
         }
         DisposableEffect(session) {
             val unbind = MazeDebugKeyboard.bind(
-                canMove = { focused && playingState && pendingCommand == null && !debugReplayRunning && hands.palm.preview == null },
+                canMove = { focused && playingState && !shooting && pendingCommand == null && !debugReplayRunning && hands.palm.preview == null },
             ) { onKeyboardCommand(it) }
             onDispose(unbind)
         }
     }
-
-    // The Tripo asset is optional visual decoration. Load it off the Compose
-    // frame path; the procedural maze remains available if the GLB is absent
-    // or fails to decode on a particular runtime.
-    // The optional 4.4 MB GLB is intentionally not loaded during the first
-    // frame.  On the x86 PICO emulator the synchronous asset decoder can hold
-    // the Spatial main thread long enough to trip the 10 s ANR watchdog.  The
-    // procedural gate remains visible, so startup and gameplay are unaffected;
-    // the generated prop can be enabled again once an async asset-loading path
-    // is available for the target runtime.
 
     DisposableEffect(session, hmd, controller, listener) {
         controller.addControllerActionListener(listener)
@@ -1007,6 +1004,7 @@ private fun MazeRuntime(
             hmd.stop()
             audio?.close()
             session.scene.dispose()
+            camera?.destroy(true)
         }
     }
     LaunchedEffect(session) {
@@ -1019,15 +1017,11 @@ private fun MazeRuntime(
     // directory parks the whole scene at a chosen spot with a chosen layer,
     // state, heading and camera height, which is how the 16:9 promo stills
     // are captured without walking the maze by hand.
-    val shootEnabled = BuildConfig.DEBUG
-    val camera = remember(session) { Entity() }
-    val pitch = remember(session) { Entity() }
-    val rig = remember(session) { Entity() }
-    if (shootEnabled) {
+    if (camera != null && pitch != null && rig != null) {
         LaunchedEffect(session, camera) {
             var prev = ""
             var prevStamp = -1L
-            var stamp = -1L
+            var savedHeading: Quat? = null
             while (true) {
                 delay(150L)
                 val poseFile = java.io.File(context.getExternalFilesDir(null), "pose.txt")
@@ -1036,13 +1030,27 @@ private fun MazeRuntime(
                 // A line is only processed once its text differs from the
                 // previous read, which keeps the repeat-free behaviour while
                 // the mtime keeps moving on its own.
-                stamp = runCatching { poseFile.lastModified() }.getOrDefault(0L)
+                if (pendingCommand != null || debugReplayRunning || finished) continue
+                val stamp = runCatching { poseFile.lastModified() }.getOrDefault(0L)
                 if (stamp == prevStamp) continue
                 prevStamp = stamp
                 val line = runCatching { poseFile.readText().trim() }.getOrElse { "" }
                 if (line == prev) continue
                 prev = line
-                val args = line.split(" ")
+                if (line.isEmpty() && shooting) {
+                    shooting = false
+                    val identity = Quat(Vector3(0f, 1f, 0f), 0f)
+                    camera.components[TransformComponent::class.java]?.apply {
+                        position = Vector3.ZERO
+                        setQuaternion(identity)
+                    }
+                    pitch.components[TransformComponent::class.java]?.setQuaternion(identity)
+                    rig.components[TransformComponent::class.java]?.position = Vector3.ZERO
+                    session.restoreAfterShot(requireNotNull(savedHeading))
+                    Log.i("MazeStage", "shot_ended")
+                    continue
+                }
+                val args = line.split(Regex("\\s+"))
                 if (args.size != 8) continue
                 val layer = runCatching { MazeLayer.valueOf(args[1]) }.getOrNull() ?: continue
                 val next = runCatching { MazeState.valueOf(args[7]) }.getOrNull() ?: continue
@@ -1079,10 +1087,22 @@ private fun MazeRuntime(
                     Log.i("MazeStage", "shot_dump_done ok=${dumped.isSuccess}")
                     continue
                 }
-                val shotYaw = Math.toRadians(args[5].toDouble()).toFloat()
-                val cameraHeight = args[4].toFloat()
+                val values = args.subList(2, 7).mapNotNull { it.toFloatOrNull()?.takeIf(Float::isFinite) }
+                if (values.size != 5) continue
+                val (x, z, cameraHeight, yawDegrees, pitchDegrees) = values
+                val shotYaw = Math.toRadians(yawDegrees.toDouble()).toFloat()
+                if (!shooting) {
+                    savedHeading = session.scene.heading()
+                    if (savedHeading == null) {
+                        prevStamp = -1L
+                        prev = ""
+                        continue
+                    }
+                }
+                shooting = true
+                hands.clear()
+                step.cancel()
                 session.scene.setActiveLayer(layer)
-                session.scene.setMist(false)
                 session.scene.applyState(next)
                 val edges = MazeGraph.openEdges(next)
                 fun open(edge: MazeEdge) = if (edge in edges) 1f else 0f
@@ -1092,28 +1112,33 @@ private fun MazeRuntime(
                     emptySet(),
                 )
                 session.scene.setHeading(Quat(Vector3(0f, 1f, 0f), shotYaw))
-                session.scene.placeForPlayer(args[2].toFloat(), args[3].toFloat(), MazePoint(0f, 0f))
+                session.scene.placeForPlayer(0f, 0f, MazePoint(x, z))
                 pitch.components[TransformComponent::class.java]?.setQuaternion(
-                    Quat(Vector3(1f, 0f, 0f), Math.toRadians(-args[6].toDouble()).toFloat()),
+                    Quat(Vector3(1f, 0f, 0f), Math.toRadians(-pitchDegrees.toDouble()).toFloat()),
                 )
                 rig.components[TransformComponent::class.java]?.position = Vector3(0f, -cameraHeight, 0f)
             }
         }
-        LaunchedEffect(session, camera) {
-            hmd.dataFlow.collect { data ->
-                camera.components[TransformComponent::class.java]?.apply {
-                    position = data.hmdPose.position
-                    setQuaternion(data.hmdPose.rotation)
-                }
-                session.scene.tickGlow(0.016f)
-            }
-        }
     }
     LaunchedEffect(session, hmd) {
+        var lastShotMs = 0L
         var resetHeld = false
         var paceHeld = false
         var layerHeld = false
         hmd.dataFlow.collect { data ->
+            if (shooting && camera != null) {
+                val pose = data.hmdPose
+                if (pose.position.isFinite() && pose.rotation.isFinite()) {
+                    camera.components[TransformComponent::class.java]?.apply {
+                        position = pose.position
+                        setQuaternion(pose.rotation)
+                    }
+                }
+                val now = SystemClock.elapsedRealtime()
+                session.scene.tickGlow((now - lastShotMs).coerceIn(0L, 50L) / 1000f)
+                lastShotMs = now
+                return@collect
+            }
             val actions = controllerActions.get()
             val resetNow = actions?.left?.xButtonPressed == true
             val resetEdge = resetNow && !resetHeld
@@ -1233,7 +1258,7 @@ private fun MazeRuntime(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            val available = pendingCommand == null && !debugReplayRunning && !finished
+                            val available = !shooting && pendingCommand == null && !debugReplayRunning && !finished
                             when {
                                 finished -> Text("已通关 · 正在返回结算窗口", style = PicoTheme.typography.headlineMedium)
                                 showingHelp -> Box(Modifier.height(640.dp)) {
@@ -1312,7 +1337,7 @@ private fun MazeRuntime(
                 }
             },
             initial = { content, attachment ->
-                if (shootEnabled) {
+                if (camera != null && pitch != null && rig != null) {
                     camera.addChild(pitch)
                     pitch.addChild(rig)
                     rig.addChild(session.scene.root)

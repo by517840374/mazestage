@@ -49,7 +49,6 @@ internal class MazeEntranceModels : AutoCloseable {
 
     private val models = mutableMapOf<Prop, Loaded>()
     private var mount: Mount? = null
-    private val guardianShadows = mutableMapOf<String, Entity>()
     private var playing = false
     private var closed = false
 
@@ -94,30 +93,6 @@ internal class MazeEntranceModels : AutoCloseable {
             bind(prop, model)
             updateAnimation(prop, model)
         }
-        groundGuardians(layer)
-    }
-
-    /** Cheap contact shadows under the two guardians, re-parented with the mount. */
-    private fun groundGuardians(layer: MazeLayer) {
-        val target = mount ?: return
-        val door = target.entrance.doorway
-        val side = if (target.entrance.spawn.x > door.x) 1f else -1f
-        val offsets = when (layer) {
-            MazeLayer.NOW -> listOf(1.86f to 0.42f, 2.77f to 0.36f)
-            MazeLayer.FUTURE -> listOf(1.86f to 0.42f)
-        }
-        for ((index, entry) in offsets.withIndex()) {
-            val (offset, radius) = entry
-            val shadow = guardianShadows.getOrPut("${layer.name}_$index") {
-                val entity = Entity().apply { setName("guardian_shadow_${layer.name.lowercase()}_$index") }
-                entity.components.set(GroundShadowComponent(true, true))
-                target.root.addChild(entity)
-                entity
-            }
-            shadow.components[TransformComponent::class.java]?.position =
-                Vector3(door.x + side * offset, 0.015f, door.z + 0.2f)
-            shadow.components[TransformComponent::class.java]?.scaleVector = Vector3(radius, 1f, radius)
-        }
     }
 
     private fun bind(prop: Prop, model: Loaded) {
@@ -146,7 +121,20 @@ internal class MazeEntranceModels : AutoCloseable {
             Log.w("MazeStage", "entrance_attach_failed asset=${prop.asset}")
             return
         }
-        if (prop == Prop.GATE) target.fallback.enabled = false
+        if (prop == Prop.GATE) {
+            target.fallback.enabled = false
+        } else {
+            // The layer owns this shadow. Rebuild it at the actual model footprint on remount.
+            val foot = transform.position
+            val radius = if (prop == Prop.RUIN) 0.36f else 0.42f
+            val shadow = Entity().apply { setName("guardian_shadow_$prop") }
+            target.root.addChild(shadow)
+            shadow.components[TransformComponent::class.java]?.apply {
+                position = Vector3(foot.x, 0.015f, foot.z)
+                scaleVector = Vector3(radius, 1f, radius)
+            }
+            shadow.components.set(GroundShadowComponent(true, true))
+        }
     }
 
     fun setPlaying(enabled: Boolean) {

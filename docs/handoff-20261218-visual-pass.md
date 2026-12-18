@@ -178,11 +178,11 @@ a1526c1 共 9 个文件 +528/-40：MazeScene.kt、HomeStage.kt、MazeEntranceMod
 
 
 
-- **FUTURE 入口**：深绿黑拱形门框是 `addEntranceFrame()` 生成的实体（entrance_frame，深绿 casing + 银灰 inlay + 菱形水晶），白色装饰板（横杠、斜撑、右侧白立柱）是 **B01-phase-gate.glb** 的 Porcelain（瓷白）材质，挂在入口 doorway。用 hideb01 调试开关对比验证（v6-nob01.png 隐藏 B01 后白杠全部消失）。
+- 复核后更正。多处时间墙的门柱和门楣使用了局部偏移，父节点却停在场景原点。两种朝向的框架在入口重叠，形成十字。现在 `addTimeWall()` 将整个框架定位到各自的通道中心，能量条和框架一起显隐。
 
-- **NOW 入口**：门内白色"Z"形斜杠是 **B05-ruin.glb** 遗迹模型的一部分，同样挂 doorway。
+- 在模拟器首次体验关卡用 `3 NOW 0 4.5 1.5 0 6 T1` 和对应 FUTURE 机位复核。B01 相位门和 B05 遗迹均正常加载，入口额外交叉的门柱已消失。
 
-- 调试开关已清理（MazeKeyLight.hideB01 + pose 第 10 段 hideb01），HomeStage pose 恢复 8 段。
+- Debug 机位的 X、Z 使用玩家所在的迷宫坐标。清空 pose.txt 后恢复游玩层、朝向、机关和头显跟踪，日志显示 `shot_ended`。
 
 
 

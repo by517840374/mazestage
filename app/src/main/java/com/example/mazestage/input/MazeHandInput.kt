@@ -124,7 +124,11 @@ internal class MazeHandInput {
 
     private fun expire(nowMs: Long) {
         val last = lastFrameMs ?: return
-        if (nowMs - last !in 0L..150L) clear()
+        if (nowMs - last !in 0L..150L) {
+            val clickGuard = suppressClickUntil
+            clear()
+            if (nowMs >= last) suppressClickUntil = clickGuard
+        }
     }
 
     fun consumeSwitch(nowMs: Long): Boolean {
@@ -138,7 +142,10 @@ internal class MazeHandInput {
         return requested
     }
 
-    fun acceptsClick(nowMs: Long) = palm.preview == null && nowMs >= suppressClickUntil
+    fun acceptsClick(nowMs: Long): Boolean {
+        expire(nowMs)
+        return palm.preview == null && nowMs >= suppressClickUntil
+    }
 
     fun turnDegrees(nowMs: Long, smooth: Boolean): Float {
         expire(nowMs)

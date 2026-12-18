@@ -1,0 +1,22 @@
+{
+  "goal": "切层后入口净空、场景定位和道具显隐一致，追踪中断后恢复正常操作。",
+  "automated": {
+    "预览丢帧后清除过期手势并保留防误点时间": [
+      "input.MazePalmGestureTest.stalePreviewReleasesClicksAfterGuardInterval"
+    ],
+    "时间墙与碰撞一致，通关路线可达": [
+      "content.MazeDualLayerTest.firstWallOpensInFutureWithoutMovingThePlayer",
+      "content.MazeWorldGeometryTest.replayAdvancesThroughDoorwayAndTimeWallsWithoutTurningBack"
+    ],
+    "旧档兼容，切层进度和星星奖励正确": [
+      "content.MazeProgressTest.checkpointUpdatePreservesTheActiveLayerAndRevision",
+      "content.MazeProgressTest.starsPersistAcrossLayersAndOnlyAwardTheBonusOnce",
+      "content.MazeProgressTest.routeCellsDistinguishLayersAndReadOldUnqualifiedCoordinates"
+    ]
+  },
+  "device": {
+    "entrance": "首次体验入口往返切层，检查两层门洞、守卫脚下和墙面亮度。记录杂柱、残影和异常变暗次数。",
+    "tracking": "清空拍摄指令后进入迷宫，转头和侧移，确认场景稳定。托掌时移出视野，等待后点击设置并返回。",
+    "props": "按路线取钥匙和星星，切层后检查阴影消失，抵达出口前转向并移动，检查光源是否跟随传送台。"
+  }
+}

@@ -89,6 +89,15 @@ class MazePalmGestureTest {
         assertEquals(0f, hands.forward(1750), 0f)
     }
 
+    @Test fun stalePreviewReleasesClicksAfterGuardInterval() {
+        preview()
+        frame(400, closed)
+        assertFalse(hands.acceptsClick(560))
+        assertNull(hands.palm.preview)
+        assertTrue(hands.acceptsClick(651))
+        assertFalse(hands.consumeSwitch(651))
+    }
+
     @Test fun timeoutLoweringPauseAndMissingFramesCancel() {
         preview()
         for (time in 400L..3800L step 100) frame(time, open)
