@@ -16,3 +16,4 @@
 - 2026-12-17：`MazeTriggerProps` 接管关内四个 Tripo 道具。A03 记忆钥匙挂 K 触发格，A04 时空碎片替代三颗程序化紫星，A05 跨时空提示碑立在 FUTURE 跨层提示格，A06 终点传送装置放 EXIT 触发格。`MazeWorldGeometry.wallRunByCell` 按格子索引背后墙段，道具贴墙并让出格子中心；GLB 缺失或挂载失败时回落到程序化占位体。道具与入口模型一样在 `setActiveLayer` 和 `setActiveLayerBatched` 两条路径重新挂载。生成与替换流程见 `.agents/skills/tripo-asset-pipeline/SKILL.md`。
 - 2026-12-17：入口前庭接入双时空守护者待机动画、半毁石像和完整相位门，双层墙地材质按 A01–A06 概念稿统一，并加入低底噪双层环境声与独立音量控制。Debug 回放修复了入口反复折返造成的画面闪烁。真机 QA 尚未做，本轮只在模拟器验证。
 - 2026-12-17：Tripo API 接入恢复。Key 已按约定放入用户级环境变量 `TRIPO_API_KEY`（`tsk_` secret key；`tcli_` 是 CLI client_id，不能当 API Key）。Base URL 用 v3 的 `https://openapi.tripo3d.ai/v3`，`GET /v3/account/balance` 验证通过，余额 $42.50（4250 credits）。细节见 `docs/next-session-and-tripo-integration.md` 的「Tripo API v3 接入现状」。
+- 2026-12-18：全局技能 `.agents/skills/blender-mcp-pipeline/` 收进项目，与 `mazestage-audio`、`tripo-asset-pipeline` 并列。用于 Blender 建模、GLB 导入导出、headless 渲染、Rigify/BVH 重定向和鱼眼转等距柱面，配 `rf52_rig.py`、`vam_import.py` 等脚本。
