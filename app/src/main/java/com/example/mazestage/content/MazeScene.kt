@@ -45,8 +45,17 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val SCENE_TAG = "MazeStage"
-/** Brightness of the warm key light. Raise it if the PBR walls read too dark. */
-private const val KEY_LIGHT_INTENSITY = 2.6f
+/** Brightness of the warm key light for the PBR layers and props. */
+private const val KEY_LIGHT_INTENSITY = 2.2f
+
+/**
+ * Live key light state. MazeScene owns the light, but the deferred layer
+ * rebuild happens in MazeLayerScene, so the intensity travels through here
+ * instead of through the whole scene graph.
+ */
+object MazeKeyLight {
+    var intensity: Float = 1f
+}
 private const val FORECOURT_WALL_HEIGHT = 2.4f
 private const val FORECOURT_WALL_THICKNESS = 0.22f
 private const val FLOOR_TILE_CENTER_Y = -0.06f
@@ -64,6 +73,14 @@ internal enum class MazeLayerTheme(
     val wallAccentAsset: String? = null,
     val entranceGuide: Color4 = entranceFrame,
     val entranceGuideEdge: Color4? = null,
+    /** Albedo lift for wall tiles on the PBR path. */
+    val surfaceLift: Float = 1.0f,
+    /** Albedo lift for floor tiles on the PBR path. */
+    val floorLift: Float = 1.0f,
+    /** Roughness for textured tiles; low values give pearl panels sheen. */
+    val surfaceRoughness: Float = 0.9f,
+    /** False renders textured tiles unlit: direct texture output. */
+    val litTiles: Boolean = true,
 ) {
     NOW(
         "青藤青石",
@@ -75,6 +92,8 @@ internal enum class MazeLayerTheme(
         Color4(0.35f, 0.41f, 0.39f, 1f),
         Color4(0.46f, 0.68f, 0.60f, 1f),
         "textures/now_ivy_wall.png",
+        surfaceLift = 1.55f,
+        surfaceRoughness = 0.85f,
     ),
     FUTURE(
         "灰紫梦核",
@@ -87,6 +106,9 @@ internal enum class MazeLayerTheme(
         Color4(0.65f, 0.57f, 0.79f, 1f),
         entranceGuide = Color4(0.86f, 0.85f, 0.82f, 1f),
         entranceGuideEdge = Color4(0.66f, 0.64f, 0.60f, 1f),
+        floorLift = 1.18f,
+        surfaceRoughness = 0.55f,
+        litTiles = false,
     );
 
     companion object {
@@ -362,7 +384,7 @@ private class MazeLayerScene private constructor(
             val position = Vector3(center.x, heightProfile.wallCenterY, center.z)
             val openIn = geometry.layout.timePassages[passageKey]
             dynamicWalls[passageKey] = if (openIn == null) {
-                addTexturedWall(contentRoot, name, size, position, wallTexture)
+                addTexturedWall(contentRoot, name, size, position, wallTexture, theme)
             } else {
                 addTimeWall(contentRoot, name, size, position, openIn, heightProfile)
             }
@@ -455,7 +477,8 @@ private class MazeLayerScene private constructor(
             tiles.getOrPut(band) { mutableListOf() }.add(tile)
         }
         val lastBand = maxOf(scan.lastSolidBand, tiles.keys.maxOrNull() ?: 0)
-        MazeSurfaceResources().use { resources ->
+        val lift = tileLift(theme)
+        MazeSurfaceResources(lift, theme.floorLift, theme.surfaceRoughness, theme.litTiles).use { resources ->
             for (band in 0..lastBand) {
                 val batch = tiles[band]
                 if (!batch.isNullOrEmpty()) {
@@ -548,7 +571,7 @@ private class MazeLayerScene private constructor(
                     val size = if (geometry.passageAlongX(passage)) Vector3(2f, heightProfile.wallHeight, 0.14f)
                                else Vector3(0.14f, heightProfile.wallHeight, 2f)
                     val position = Vector3(center.x, heightProfile.wallCenterY, center.z)
-                    return if (textured) addTexturedWall(root, name, size, position, wallTexture)
+                    return if (textured) addTexturedWall(root, name, size, position, wallTexture, theme)
                         else addBox(root, name, size, position, color)
                 }
 
@@ -665,6 +688,7 @@ class MazeScene private constructor(
         ))
         root.addChild(entity)
         keyLight = entity
+        MazeKeyLight.intensity = KEY_LIGHT_INTENSITY
         Log.i(SCENE_TAG, "key_light_placed")
     }
 
@@ -1211,6 +1235,18 @@ private class MazeSurfaceResources : AutoCloseable {
     private val meshes = mutableMapOf<MeshKey, MeshResource>()
     private val materials = mutableMapOf<Triple<Color4, TextureResource?, Boolean>, Material>()
 
+    private val floorLift: Float
+    private val lift: Float
+    private val roughness: Float
+    private val lit: Boolean
+
+    constructor(lift: Float, floorLift: Float, roughness: Float, lit: Boolean) {
+        this.lift = lift
+        this.floorLift = floorLift
+        this.roughness = roughness
+        this.lit = lit
+    }
+
     fun attach(parent: Entity, tile: MazeSurfaceTile): Entity {
         val size = tile.meshSize
         val mesh = meshes.getOrPut(MeshKey(size.x, size.y, size.z, tile.wallCrop)) {
@@ -1218,25 +1254,30 @@ private class MazeSurfaceResources : AutoCloseable {
         }
         val isWall = tile.wallCrop != null
         val key = Triple(tile.color, tile.texture, isWall)
-        val material = materials.getOrPut(key) {
-            // Textured tiles respond to light so walls and floors read as
-            // surfaces instead of printed boards. Flat tinted tiles stay unlit
-            // because their colour is the design intent.
-            if (tile.texture != null) {
-                // The PBR path divides the albedo by the light budget, so the
-                // painted colour is lifted back up to keep the same presence
-                // the unlit tiles had.
-                val c = tile.color
-                val lift = Color4(c.red * 2.0f, c.green * 2.0f, c.blue * 2.0f, c.alpha)
-                PhysicallyBasedMaterial.create(BlendingMode.OPAQUE).apply {
-                    setBaseColor(lift)
-                    setRoughness(0.92f)
-                    if (isWall) setCullingMode(MaterialCullingMode.NONE)
-                    setBaseColorTextureParameter(MaterialTextureParameter(tile.texture, REPEATING_WALL_SAMPLER, 0))
-                }
-            } else {
+            val material = materials.getOrPut(key) {
+                // Textured tiles respond to light so walls and floors read as
+                // surfaces instead of printed boards. Flat tinted tiles stay unlit
+                // because their colour is the design intent.
+                if (tile.texture != null && lit) {
+                    // The PBR path divides the albedo by the light budget, so the
+                    // painted colour is lifted back up per layer. FUTURE's pearl
+                    // panels need a lift and sheen, NOW's dark stone needs almost
+                    // nothing beyond the light itself.
+                    val c = tile.color
+                    val boost = if (tile.wallCrop == null) floorLift else lift
+                    val tint = Color4(c.red * boost, c.green * boost, c.blue * boost, c.alpha)
+                    PhysicallyBasedMaterial.create(BlendingMode.OPAQUE).apply {
+                        setBaseColor(tint)
+                        setRoughness(roughness)
+                        if (isWall) setCullingMode(MaterialCullingMode.NONE)
+                        setBaseColorTextureParameter(MaterialTextureParameter(tile.texture, REPEATING_WALL_SAMPLER, 0))
+                    }
+                } else {
                 UnlitMaterial.create().apply {
                     setBaseColor(tile.color)
+                    tile.texture?.let { tex ->
+                        setBaseColorTextureParameter(MaterialTextureParameter(tex, REPEATING_WALL_SAMPLER, 0))
+                    }
                     if (isWall) setCullingMode(MaterialCullingMode.NONE)
                 }
             }
@@ -1257,9 +1298,16 @@ private fun addLayerSurfaces(
     theme: MazeLayerTheme,
     textureCache: MazeTextureCache,
 ) {
-    MazeSurfaceResources().use { resources ->
+    val lift = tileLift(theme)
+    MazeSurfaceResources(lift, theme.floorLift, theme.surfaceRoughness, theme.litTiles).use { resources ->
         forLayerSurface(geometry, heightProfile, theme, textureCache) { tile -> resources.attach(root, tile) }
     }
+}
+
+/** Albedo lift for textured tiles: the theme value scaled by the key light. */
+private fun tileLift(theme: MazeLayerTheme): Float {
+    val ratio = MazeKeyLight.intensity / KEY_LIGHT_INTENSITY
+    return theme.surfaceLift * ratio.coerceIn(0.75f, 1.3f)
 }
 
 /** The same tiles feed initial build, synchronous restore and the radial reveal. */
@@ -1324,10 +1372,13 @@ private inline fun forLayerSurface(
 
 private fun addTexturedWall(
     root: Entity, name: String, size: Vector3, position: Vector3, texture: TextureResource,
+    theme: MazeLayerTheme,
 ): Entity {
     val crop = WallTextureCrop.forHeight(size.y)
     val tile = MazeSurfaceTile(name, size, position, Color4.WHITE, texture, alongZ = size.z > size.x, wallCrop = crop)
-    return MazeSurfaceResources().use { resources -> resources.attach(root, tile) }
+    val lift = tileLift(theme)
+    return MazeSurfaceResources(lift, theme.floorLift, theme.surfaceRoughness, theme.litTiles)
+        .use { resources -> resources.attach(root, tile) }
 }
 
 /** Four crossed additive-ish light planes that pulse around an uncollected star. */

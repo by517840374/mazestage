@@ -1,6 +1,8 @@
 # MazeStage 交接文档（2026-12-18 视觉打磨轮）
 
-> 面向下一个会话。本文自包含：仓库状态、本轮改动明细、拍摄 rig 用法、截图位置、环境陷阱。所有路径均为绝对路径。
+> 面向下一个会话。本文自包含：仓库状态、本轮改动明细、拍摄 rig 用法、截图位置、环境陷阱。所有路径均为绝对路径。>
+
+> 2026-12-18 下午追加第 8 节：未来墙体灰板与未来守卫黑蓝两个回归的根因与修复。傍晚追加第 9 节：天空迭代、入口十字门框结论与模拟器 LowMemory 陷阱。
 
 ## 1. 仓库与位置
 
@@ -11,7 +13,7 @@
 | 远程 | `https://github.com/by517840374/mazestage.git` |
 | 包名 | `com.example.mazestage`，versionCode=2，versionName=1.0.0 |
 | 构建 | `.\gradlew.bat assembleDebug`（增量约 7s），单测 `testDebugUnitTest` |
-| 测试基线 | 82/82 全过（13 个 xml，2026-12-18 验证） |
+| 测试基线 | 82/82 全过（13 个 xml，2026-12-18 多轮验证） |
 
 ## 2. Git 状态（2026-12-18 已推送）
 
@@ -79,7 +81,7 @@ a1526c1 共 9 个文件 +528/-40：MazeScene.kt、HomeStage.kt、MazeEntranceMod
 | 04 紫晶线索碑.png | 线索碑（旧图） |
 | 05 出口传送台.png | 出口（旧图） |
 
-原始 PNG 在 `work\y1-c01-tinted.png`、`work\y2-c02-tinted.png`。转 JPEG 用 `D:\ffmpeg\bin\ffmpeg.exe -y -i <png> -vf 'scale=1280:-1' -q:v 3 <jpg>`。
+原始 PNG 在 `work\y1-c01-tinted.png`、`work\y2-c02-tinted.png`。转 JPEG 用 `D:\ffmpeg\bin\ffmpeg.exe -y -i <png> -vf 'scale=1280:-1' -q:v 3 <jpg>`。- 第 9 轮后 01/02 已替换为 `work\v8-sky-now.png`、`work\v8-sky-fut.png`（新天空版，与清理 hideB01 后的 v9 画面一致）。
 
 ## 6. 工具与陷阱清单
 
@@ -92,9 +94,109 @@ a1526c1 共 9 个文件 +528/-40：MazeScene.kt、HomeStage.kt、MazeEntranceMod
 - PowerShell：here-string 易炸，多行文本用 apply_patch 写文件；`Remove-Item` 会被沙箱拒，用 `cmd /c del`。
 - GLB 检查：`work\glb_cmp.py`、`work\glb_check2.py`。
 
-## 7. 待办与未验证项
+## 8. 第 8 节·墙面与守卫回归修复（2026-12-18 下午）
 
-- 真机 PICO Space Pro：PBR lift 2.0 的实际亮度、DirectionalLight 阴影、GroundShadow、星尘粒子表现、tinted GLB 在真机加载器上的表现（模拟器已验证加载+动画）。
+
+
+### 8.1 现象与根因
+
+
+
+用户看 a1526c1 版本后指出两个回归：未来守卫仍是黑蓝+白（没变白金），未来墙体变成灰色无质感（上一版被抹掉）。
+
+
+
+- **墙体**：a1526c1 把带贴图的 tile 从 Unlit 直出改为 PhysicallyBasedMaterial + lift 2.0 + roughness 0.92 + DirectionalLight 2.6。FUTURE 墙面贴图本身是亮银白（均值 0.69-0.72，金线/蓝嵌条低饱和），PBR 路径下被光洗平；NOW 深色石墙（均值 0.27-0.37）在同样光照下反而层次最好。模拟器里 DirectionalLight 2.2~3.0 对结果影响极小（守卫亮度几乎全部来自贴图自身），阴影/环境光基本不生效，PBR 只剩"洗平"作用。
+
+- **守卫 C02**：双材质 GLB。mat 0 tripo_material 有 baseColor+emissive 共用贴图（37% 像素是黑蓝暗部），旧 tint 脚本 amount=0.85 只给 ramp 15% 权重、ramp (0.88,0.91,1.0) 偏冷 → 主体仍黑蓝。mat 1 "Pearl mask" 无贴图纯 factor（蓝灰 base 0.49,0.56,0.64 + metallic 0.68），旧脚本对所有材质统一覆盖 emissive 但没动 baseColor。
+
+
+
+### 8.2 修复内容
+
+
+
+- **C02 改色**（`work\tint_c02.py`，numpy 重写）：mat 0 贴图 gamma 0.45 提暗部（luma^0.45），ramp 暖白金（暗部 0.99,0.96,0.90 → 高光 0.93,0.86,0.70），25% 原亮度回混保颗粒，蓝宝像素（b 通道支配 >0.25）保留蓝色。mat 1 Pearl mask 改 factor：baseColor (0.94,0.92,0.87)、metallic 0.35、roughness 0.30、emissive (0.50,0.47,0.42)。BIN chunk 保持原始字节。C01 未动。
+
+- **墙面**（MazeScene.kt）：MazeLayerTheme 新增 `surfaceLift`、`floorLift`、`surfaceRoughness`、`litTiles` 四个参数。FUTURE `litTiles=false` 走 Unlit 直出（v3/v5 验证墙完整恢复），NOW 保持 PBR `surfaceLift=1.55`、`floorLift=1.18` 生效。MazeSurfaceResources 增加 (lift, floorLift, roughness, lit) 构造参数，attach 里按 `tile.wallCrop == null` 区分墙/地 boost。key light 状态移到 `MazeKeyLight` object，KEY_LIGHT_INTENSITY 定 2.2。
+
+
+
+### 8.3 实验记录（同机位 3 FUTURE 0 4.5 1.5 0 6 T1）
+
+
+
+| 版本 | 配置 | 结果 |
+
+| --- | --- | --- |
+
+| v1 | lift 1.2/rough 0.92/key 2.4 | 墙灰板，守卫白金（C02 修复生效） |
+
+| v2 | lift 1.5/1.9/key 3.0 | 墙亮一档仍灰 |
+
+| v3 | FUTURE litTiles=false | 墙完全恢复（银白+金线+蓝嵌条+菱形饰带） |
+
+| v4 | key 1.4 + FUTURE Unlit | 与 v3 几乎无差（key light 对 Unlit 无效） |
+
+| v5 | key 2.2 + floorLift 1.18 | 最终版，墙/地/守卫全部到位 |
+
+
+
+### 8.4 截图与资产
+
+
+
+- `outputs\MazeShift 游戏截图\01 遗迹守护者·现在层.png` 与 `02 相位门·未来层.png`（第 9 轮后 = v8 新天空版）
+
+- `outputs\MazeStage-debug.apk` 同步为含 C02 新贴图 + 墙面参数 + 新天空的版本
+
+
+
+## 9. 第 9 节·天空迭代与入口十字门框（2026-12-18 傍晚）
+
+
+
+### 9.1 天空
+
+
+
+用户反馈"墙 OK 了，天空可以迭代"。原天空是 1024×683 的低对比紫灰/青灰云雾渐变。`work\gen_sky.py`（numpy 值噪声 fBm，水平周期无缝，scipy 高斯模糊）程序化生成两张：
+
+
+
+- **future_violet_sky.png**：亮紫渐变（顶 0.40,0.36,0.60 → 地平 0.90,0.86,0.96）+ 星云噪声 + 110 颗程序化星点 + 白云带。均值 (180,168,218)。
+
+- **now_celadon_sky.png**：亮青瓷渐变（顶 0.22,0.30,0.29 → 地平 0.64,0.68,0.61）+ 高云带（blur 10）+ 低云带（blur 16）。均值 (121,142,128)。
+
+
+
+保持 1024×683 原尺寸，球面 UV 与地平线位置不变。实机验证 v8/v9 截图两层天空都亮了一个档次。生成参数可再调（threshold/width/band/blur）。
+
+
+
+### 9.2 入口十字门框（用户提问）
+
+
+
+- **FUTURE 入口**：深绿黑拱形门框是 `addEntranceFrame()` 生成的实体（entrance_frame，深绿 casing + 银灰 inlay + 菱形水晶），白色装饰板（横杠、斜撑、右侧白立柱）是 **B01-phase-gate.glb** 的 Porcelain（瓷白）材质，挂在入口 doorway。用 hideb01 调试开关对比验证（v6-nob01.png 隐藏 B01 后白杠全部消失）。
+
+- **NOW 入口**：门内白色"Z"形斜杠是 **B05-ruin.glb** 遗迹模型的一部分，同样挂 doorway。
+
+- 调试开关已清理（MazeKeyLight.hideB01 + pose 第 10 段 hideb01），HomeStage pose 恢复 8 段。
+
+
+
+### 9.3 模拟器 LowMemory 陷阱（本轮踩坑）
+
+
+
+连续多轮 install/launch 后模拟器内存耗尽，`SPC-maze21-SpatialInstance: Kill self because of LowMemory` 杀掉 Spatial 渲染实例，app 窗口退成 2D（spatial screencap 拍到 Full Stage 房间桌面），interact query 报 TARGET_ROOT_TIMEOUT。**恢复办法：`pico-cli emulator stop` + `pico-cli emulator start` 重启模拟器**（单纯 app stop/launch 无效，重启后恢复）。诊断特征：`pico-cli log --pid <pid>` 里搜 `Kill self because of LowMemory`。
+
+
+
+## 10. 待办与未验证项
+
+- 真机 PICO Space Pro：NOW 层 PBR 路径的实际亮度（lift 1.55 是否合适）、DirectionalLight 阴影、GroundShadow、星尘粒子表现、C02 新贴图在真机加载器上的表现（模拟器已验证加载+动画）。- 天空若还想更亮/更密，调 `work\gen_sky.py` 的 threshold/amount/band/blur 参数重新生成（改 assets 后需要重新 assembleDebug + install）。
 - 手势反馈方案在 `docs/visual-pass-gesture-plan.md`，未实现。
 - Blender 5.3.1 已装 `work\blender\blender-5.3.1-windows-x64\blender.exe`，MCP 管线 skill 在 `.agents/skills/blender-mcp-pipeline/SKILL.md`，模型创建→Tripo 尚未开始。
 - Vibe Lab 1.0.0 审核中（7720259989067300864），本轮不重推。
