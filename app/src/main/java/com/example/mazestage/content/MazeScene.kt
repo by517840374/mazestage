@@ -92,7 +92,7 @@ internal enum class MazeLayerTheme(
         surfaceRoughness = 0.85f,
     ),
     FUTURE(
-        "灰紫梦核",
+        "珍珠白金",
         "textures/future_inlaid_wall.png",
         "textures/future_inlaid_floor.png",
         "textures/future_plate.png",
@@ -101,7 +101,7 @@ internal enum class MazeLayerTheme(
         Color4(0.51f, 0.52f, 0.61f, 1f),
         Color4(0.65f, 0.57f, 0.79f, 1f),
         entranceGuide = Color4(0.86f, 0.85f, 0.82f, 1f),
-        entranceGuideEdge = Color4(0.66f, 0.64f, 0.60f, 1f),
+        entranceGuideEdge = Color4(0.89f, 0.64f, 0.27f, 1f),
         floorLift = 1.18f,
         surfaceRoughness = 0.55f,
         litTiles = false,
@@ -543,8 +543,9 @@ private class MazeLayerScene private constructor(
                         resources.attachGroup(parent, group)
                         if ((index + 1) % 4 == 0 && index + 1 < groups.size) delay(1L)
                     }
+                    val trimModels = resources.attachWallTrim(parent, batch)
                     Log.i(SCENE_TAG, "layer_visual_batch layer=$layer ripple_band=$band tiles=${batch.size} " +
-                        "models=${groups.size} elapsed_ms=${SystemClock.elapsedRealtime() - buildStarted}")
+                        "models=${groups.size + trimModels} elapsed_ms=${SystemClock.elapsedRealtime() - buildStarted}")
                 }
                 scan.markBuilt(band)
                 delay(1L)
@@ -1286,6 +1287,50 @@ private class MazeSurfaceResources(private val theme: MazeLayerTheme) : AutoClos
     fun groupTiles(tiles: List<MazeSurfaceTile>): Collection<List<MazeSurfaceTile>> =
         tiles.groupBy { SurfaceKey(it.meshKey(), it.texture, it.color) }.values
 
+    // Two instanced models per reveal band cover both faces of every static wall.
+    fun attachWallTrim(parent: Entity, tiles: List<MazeSurfaceTile>): Int {
+        if (theme != MazeLayerTheme.FUTURE) return 0
+        val gold = mutableListOf<MeshInstancesResource.Instance>()
+        val highlights = mutableListOf<MeshInstancesResource.Instance>()
+        for (tile in tiles) {
+            if (tile.wallCrop == null) continue
+            val size = tile.meshSize
+            val yaw = if (tile.alongZ) 90f else 0f
+            fun strip(
+                batch: MutableList<MeshInstancesResource.Instance>, y: Float, width: Float,
+                height: Float, relief: Float, angle: Float = 0f,
+            ) {
+                val position = Vector3(tile.position.x, y, tile.position.z)
+                val dimensions = Vector3(width, height, size.z + 2f * relief)
+                val transform = Transform(position, EulerAngles(0f, yaw, angle), dimensions)
+                batch.add(MeshInstancesResource.Instance("inlay_${batch.size}", transform))
+            }
+            // The two depths keep the highlights clear of the brass on both sides.
+            for (y in listOf(0.13f, size.y - 0.08f)) {
+                strip(gold, y, size.x, 0.051f, 0.007f)
+                strip(highlights, y + 0.009f, size.x, 0.013f, 0.009f)
+            }
+            val belt = if (size.y <= FORECOURT_WALL_HEIGHT) 1.2f else size.y * 0.375f
+            strip(gold, belt, size.x, 0.025f, 0.006f)
+            strip(highlights, belt + 0.004f, size.x, 0.008f, 0.008f)
+            if (size.x >= 1.5f) {
+                strip(gold, belt, 0.139f, 0.139f, 0.012f, 45f)
+                strip(highlights, belt, 0.100f, 0.100f, 0.015f, 45f)
+                strip(gold, belt, 0.058f, 0.058f, 0.018f, 45f)
+            }
+        }
+        if (gold.isEmpty()) return 0
+        fun mount(name: String, color: Color4, instances: List<MeshInstancesResource.Instance>) {
+            val trim = MazeSurfaceTile(name, Vector3(1f, 1f, 1f), Vector3.ZERO, color, null)
+            val model = attach(parent, trim)
+            requireNotNull(model.components[ModelComponent::class.java]).meshInstances =
+                MeshInstancesResource.create(name, instances)
+        }
+        mount("brass_${tiles.first().name}", Color4(0.76f, 0.53f, 0.25f, 1f), gold)
+        mount("glint_${tiles.first().name}", Color4(1f, 0.91f, 0.65f, 1f), highlights)
+        return 2
+    }
+
     fun attachGroup(parent: Entity, tiles: List<MazeSurfaceTile>) {
         val first = tiles.first()
         if (tiles.size == 1) {
@@ -1326,7 +1371,8 @@ private class MazeSurfaceResources(private val theme: MazeLayerTheme) : AutoClos
                 }
             } else {
                 UnlitMaterial.create().apply {
-                    setBaseColor(tile.color)
+                    val pearlWall = isWall && theme == MazeLayerTheme.FUTURE
+                    setBaseColor(if (pearlWall) Color4(1.13f, 1.10f, 1.04f, 1f) else tile.color)
                     tile.texture?.let { tex ->
                         setBaseColorTextureParameter(MaterialTextureParameter(tex, REPEATING_WALL_SAMPLER, 0))
                     }
@@ -1355,6 +1401,7 @@ private fun addLayerSurfaces(
         val tiles = mutableListOf<MazeSurfaceTile>()
         forLayerSurface(geometry, heightProfile, theme, assets) { tiles.add(it) }
         for (group in resources.groupTiles(tiles)) resources.attachGroup(root, group)
+        resources.attachWallTrim(root, tiles)
     }
 }
 

@@ -121,6 +121,7 @@ private class Astrolabe(
     private val rays: TransformComponent,
     private val trail: TransformComponent,
     private val glow: TransformComponent,
+    private val dust: List<TransformComponent>,
 ) {
     val transform = requireNotNull(root.components[TransformComponent::class.java])
     private val axis = Vector3(0f, 0f, 1f)
@@ -131,6 +132,13 @@ private class Astrolabe(
         trail.setQuaternion(Quat(axis, time * 1.45f))
         val pulse = 1f + 0.18f * sin(time * 2.1f)
         glow.scaleVector = Vector3(pulse, pulse, pulse)
+        dust.forEachIndexed { index, cloud ->
+            val phase = time * 1.55f + index * 2.094f
+            val spread = 1f + 0.07f * sin(phase)
+            cloud.scaleVector = Vector3(spread, spread, spread)
+            cloud.position = Vector3(0f, 0.075f * sin(phase), 0f)
+            cloud.setQuaternion(Quat(axis, time * (0.16f + index * 0.08f)))
+        }
     }
 }
 
@@ -197,7 +205,26 @@ private fun createAstrolabe(layer: MazeLayer): Astrolabe {
         val light = if (ancient) jewel else Color4(0.68f, 0.38f, 1f, 1f)
         addLightSphere(halo, "inner_glow", 0.13f, light, 0.32f)
         addLightSphere(halo, "outer_glow", 0.21f, light, 0.12f)
-        return Astrolabe(root, ticks, rays, trail, requireNotNull(halo.components[TransformComponent::class.java]))
+        // Drift in three phases so each group can share one instanced mesh.
+        val dust = List(3) { group ->
+            val motes = List(9) { index ->
+                val seed = index * 3 + group
+                val angle = 2.4f * seed
+                val reach = 0.43f + (seed * 7 % 13) * 0.018f
+                val point = Vector3(reach * cos(angle), reach * sin(angle), 0.16f * sin(seed * 1.7f))
+                val width = 0.009f + (seed % 5) * 0.003f
+                val size = Vector3(width, width, width * 0.6f)
+                MeshInstancesResource.Instance("mote_$seed", Transform(point, EulerAngles(0f, 0f, 45f), size))
+            }
+            val tint = when (group) {
+                0 -> jewel
+                1 -> Color4.WHITE
+                else -> rim
+            }
+            part("orbit_dust_$group", tint, motes)
+        }
+        val glow = requireNotNull(halo.components[TransformComponent::class.java])
+        return Astrolabe(root, ticks, rays, trail, glow, dust)
     } finally {
         mesh.close()
     }
