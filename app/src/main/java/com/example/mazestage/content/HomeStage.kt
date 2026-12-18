@@ -1006,15 +1006,24 @@ private fun MazeRuntime(
     if (shootEnabled) {
         LaunchedEffect(session, camera) {
             var prev = ""
+            var prevStamp = -1L
+            var stamp = -1L
             while (true) {
                 delay(150L)
-                val line = runCatching {
-                    java.io.File(context.getExternalFilesDir(null), "pose.txt").readText().trim()
-                }.getOrElse { "" }
-                val args = line.split(" ")
+                val poseFile = java.io.File(context.getExternalFilesDir(null), "pose.txt")
+                // The emulator's FUSE view of the app directory caches content
+                // and mtime, so the file is re-read whenever either changes.
+                // A line is only processed once its text differs from the
+                // previous read, which keeps the repeat-free behaviour while
+                // the mtime keeps moving on its own.
+                stamp = runCatching { poseFile.lastModified() }.getOrDefault(0L)
+                if (stamp == prevStamp) continue
+                prevStamp = stamp
+                val line = runCatching { poseFile.readText().trim() }.getOrElse { "" }
                 if (line == prev) continue
-                if (args.size != 8) { prev = line; continue }
                 prev = line
+                val args = line.split(" ")
+                if (args.size != 8) continue
                 val layer = runCatching { MazeLayer.valueOf(args[1]) }.getOrNull() ?: continue
                 val next = runCatching { MazeState.valueOf(args[7]) }.getOrNull() ?: continue
                 Log.i("MazeStage", "shot_ready $line")
@@ -1023,26 +1032,31 @@ private fun MazeRuntime(
                         Log.w("MazeStage", "shot_dump_err ${it.javaClass.simpleName} ${it.message}")
                         return@LaunchedEffect
                     }
-                    Log.i("MazeStage", "shot_dump entrance spawn=${l.entrance.spawn.x},${l.entrance.spawn.z} door=${l.entrance.doorway.x},${l.entrance.doorway.z}")
-                    l.triggerCells.forEach { (t, c) ->
-                        Log.i("MazeStage", "shot_dump trigger ${t.name} col=${c.col} row=${c.row} cx=${c.center.x} cz=${c.center.z}")
+                    val dumped = runCatching {
+                        Log.i("MazeStage", "shot_dump entrance spawn=${l.entrance.spawn.x},${l.entrance.spawn.z} door=${l.entrance.doorway.x},${l.entrance.doorway.z}")
+                        l.triggerCells.forEach { (t, c) ->
+                            Log.i("MazeStage", "shot_dump trigger ${t.name} col=${c.col} row=${c.row} cx=${c.center.x} cz=${c.center.z}")
+                        }
+                        l.stars.forEach { c -> Log.i("MazeStage", "shot_dump star col=${c.col} row=${c.row} cx=${c.center.x} cz=${c.center.z}") }
+                        l.cells.groupBy { it.node }.forEach { (node, cells) ->
+                            Log.i("MazeStage", "shot_dump region ${node.name} count=${cells.size} cells=${cells.joinToString("|") { "${it.col},${it.row}" } }")
+                        }
+                        l.timePassages.forEach { (k, v) -> Log.i("MazeStage", "shot_dump timepassage $k -> $v") }
+                        l.passages.filter { it.gate != null }.forEach { p ->
+                            val c1 = p.first.center
+                            val c2 = p.second.center
+                            Log.i("MazeStage", "shot_dump gate ${p.gate} (${c1.x},${c1.z})-(${c2.x},${c2.z})")
+                        }
+                        l.passages.forEach { p ->
+                            val a = p.first
+                            val b = p.second
+                            Log.i("MazeStage", "shot_dump passage ${a.col},${a.row}-${b.col},${b.row}${p.gate?.let { "@" + it.name } ?: ""}")
+                        }
+                        Log.i("MazeStage", "shot_dump bearings ${l.bearingPassageKey}")
+                    }.onFailure {
+                        Log.w("MazeStage", "shot_dump_failed ${it.javaClass.simpleName} ${it.message}")
                     }
-                    l.stars.forEach { c -> Log.i("MazeStage", "shot_dump star col=${c.col} row=${c.row} cx=${c.center.x} cz=${c.center.z}") }
-                    l.cells.groupBy { it.node }.forEach { (node, cells) ->
-                        Log.i("MazeStage", "shot_dump region ${node.name} count=${cells.size} cells=${cells.joinToString("|") { "${it.col},${it.row}" } }")
-                    }
-                    l.timePassages.forEach { (k, v) -> Log.i("MazeStage", "shot_dump timepassage $k -> $v") }
-                    l.passages.filter { it.gate != null }.forEach { p ->
-                        val c1 = p.first.center
-                        val c2 = p.second.center
-                        Log.i("MazeStage", "shot_dump gate ${p.gate} (${c1.x},${c1.z})-(${c2.x},${c2.z})")
-                    }
-                    l.passages.forEach { p ->
-                        val a = p.first
-                        val b = p.second
-                        Log.i("MazeStage", "shot_dump passage ${a.col},${a.row}-${b.col},${b.row}${p.gate?.let { "@" + it.name } ?: ""}")
-                    }
-                    Log.i("MazeStage", "shot_dump bearings ${l.bearingPassageKey}")
+                    Log.i("MazeStage", "shot_dump_done ok=${dumped.isSuccess}")
                     continue
                 }
                 val shotYaw = Math.toRadians(args[5].toDouble()).toFloat()

@@ -58,7 +58,8 @@ a1526c1 共 9 个文件 +528/-40：MazeScene.kt、HomeStage.kt、MazeEntranceMod
 - 轮询 `/sdcard/Android/data/com.example.mazestage/files/pose.txt`（150ms），格式 `3 LAYER X Z HEIGHT YAW PITCH T0-T4`，8 段。层/状态/门/朝向/机位全部由 pose 驱动，`hmd.dataFlow` 驱动 camera + `tickGlow(0.016f)`。
 - 推送路径注意：`pico-cli files push <本地> /sdcard/Android/data/com.example.mazestage/files/pose.txt --device emulator-5554`。
 - 已知坑：若 `files` 目录被 shell 重建（owner 变 shell），app 的 FUSE 视图看不到 shell 写入的文件。恢复办法是 `rm -rf` 该 files 目录后重启 app，由 app 重建（owner u0_a90），之后 push 恢复可见。
-- 未解之谜：`dump`/`scene` 分支在该 FUSE 上整行消失（app 读到内容但不处理），`shot_probe` 曾证明能读到行。普通 pose 行不受影响。布局已用 `MazeGeometry.cells` 硬表推导，不依赖 dump。
+- 拍摄循环现在按 `lastModified` 变化读取，再按行内容去重（FUSE 的 mtime 每秒都在动，行去重防止重复处理）。
+- 已知坑：dump/scene 分支依赖 FUSE 刷新。普通 pose 行每次都刷新，dump 行可能因 FUSE 缓存不刷新而整行丢失（`shot_ready` 都不打，`shot_probe` 曾证明 app 能读到行）。布局已用 `MazeGeometry.cells` 硬表推导，不依赖 dump。
 
 ## 4. 关卡布局（随机挑战 4A85AD 推导）
 
