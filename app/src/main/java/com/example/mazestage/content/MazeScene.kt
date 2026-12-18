@@ -2,6 +2,7 @@ package com.example.mazestage.content
 
 import android.os.SystemClock
 import android.util.Log
+import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DirectionalLightComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.GroundShadowComponent
@@ -27,6 +28,7 @@ import com.pico.spatial.core.ecs.resource.MaterialCullingMode
 import com.pico.spatial.core.ecs.resource.MaterialTextureParameter
 import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
 import com.pico.spatial.core.ecs.resource.MeshInstancesResource
+import com.pico.spatial.core.ecs.resource.MeshModel
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
 import com.pico.spatial.core.ecs.resource.SamplerWrapMode
@@ -36,6 +38,7 @@ import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Transform
+import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -83,7 +86,7 @@ internal enum class MazeLayerTheme(
         "textures/now_ancient_wall.png",
         "textures/now_stone_floor.png",
         "textures/now_plate.png",
-        "textures/now_celadon_sky.png",
+        "textures/celadon_memory_sky.png",
         Color4(0.31f, 0.36f, 0.34f, 1f),
         Color4(0.35f, 0.41f, 0.39f, 1f),
         Color4(0.46f, 0.68f, 0.60f, 1f),
@@ -700,7 +703,7 @@ class MazeScene private constructor(
     private val layers: MutableMap<MazeLayer, MazeLayerScene>,
     private val layerFactories: Map<MazeLayer, () -> MazeLayerScene>,
     private val assets: MazeSceneResources,
-    private var sky: Entity,
+    private val skies: MutableMap<MazeLayer, Entity>,
     private var active: MazeLayer,
 ) {
     private var gates = floatArrayOf(0f, 1f, 0f, 0f)
@@ -1017,9 +1020,9 @@ class MazeScene private constructor(
     private fun activeScene(): MazeLayerScene = requireNotNull(layers[active])
 
     private fun showLayerSky(layer: MazeLayer) {
-        val nextSky = addSkySphere(root, assets, MazeLayerTheme.forLayer(layer))
-        sky.destroy(true)
-        sky = nextSky
+        val next = skies.getOrPut(layer) { addSkySphere(root, assets, MazeLayerTheme.forLayer(layer)) }
+        skies.getValue(active).enabled = false
+        next.enabled = true
     }
 
     companion object {
@@ -1052,7 +1055,7 @@ class MazeScene private constructor(
                     },
                 ),
                 assets = assets,
-                sky = sky,
+                skies = mutableMapOf(initialLayer to sky),
                 active = initialLayer,
             )
         }
@@ -1072,13 +1075,47 @@ private class CrossLayerHintMarker(
         layer == MazeLayer.FUTURE && (linkId in linkStates || hintId in discoveredHints)
 }
 
+/** Project the sky onto a disc so the zenith and the last meridian share continuous UVs. */
+private fun skyDomeMesh(theme: MazeLayerTheme): MeshResource {
+    val radius = 30f
+    val vDirection = if (theme == MazeLayerTheme.FUTURE) -1f else 1f
+    val sides = 64
+    val rows = 24
+    val positions = mutableListOf(Vector3(0f, radius, 0f))
+    val uv = mutableListOf(Vector2(0.5f, 0.5f))
+    val triangles = mutableListOf<Int>()
+    for (row in 1..rows) {
+        val pitch = Math.PI * row / rows
+        val ring = radius * sin(pitch).toFloat()
+        val y = radius * cos(pitch).toFloat()
+        val extent = 0.48f * minOf(1f, 2f * row / rows)
+        val start = positions.size
+        for (i in 0 until sides) {
+            val angle = 2.0 * Math.PI * i / sides
+            val x = cos(angle).toFloat()
+            val z = sin(angle).toFloat()
+            positions.add(Vector3(ring * x, y, ring * z))
+            uv.add(Vector2(0.5f + extent * x, 0.5f + vDirection * extent * z))
+            val a = start + i
+            val b = start + (i + 1) % sides
+            if (row == 1) triangles.addAll(listOf(0, a, b))
+            else triangles.addAll(listOf(a - sides, a, b, a - sides, b, b - sides))
+        }
+    }
+    return MeshResource.createWithMeshModel(
+        name = "celestial_dome_${theme.name}",
+        model = MeshModel(positions = positions, triangleIndices = triangles, uv0 = uv),
+        bounds = BoundingBox(Vector3.ZERO, Vector3(radius, radius, radius)),
+    )
+}
+
 /** A virtual sky that keeps the Full Stage readable while the safety system is idle. */
 private fun addSkySphere(root: Entity, assets: MazeSceneResources, theme: MazeLayerTheme): Entity {
     val skyTexture = assets.get(theme.skyAsset)
-    val mesh = MeshResource.createSphere(30f)
+    val mesh = skyDomeMesh(theme)
     val material = UnlitMaterial.create(BlendingMode.OPAQUE).apply {
         val skyTint = if (theme == MazeLayerTheme.FUTURE) Color4(1.24f, 1.12f, 1.45f, 1f)
-            else Color4(1.24f, 1.55f, 1.56f, 1f)
+            else Color4(1.65f, 1.74f, 1.58f, 1f)
         setBaseColor(skyTint)
         setBaseColorTexture(skyTexture)
         // Render both faces so the dome remains visible from inside across
@@ -1086,10 +1123,56 @@ private fun addSkySphere(root: Entity, assets: MazeSceneResources, theme: MazeLa
         setCullingMode(MaterialCullingMode.NONE)
     }
     return try {
-        attachBox(root, "maze_sky_${theme.name.lowercase()}", Vector3(0f, 1.3f, 0f), mesh, material)
+        val dome = attachBox(root, "maze_sky_${theme.name.lowercase()}", Vector3(0f, 1.3f, 0f), mesh, material)
+        if (theme == MazeLayerTheme.FUTURE) addRingedMoon(dome)
+        dome
     } finally {
         material.close()
         mesh.close()
+    }
+}
+
+/** The moon and its two rings share the sky's frame, outside the playable maze. */
+private fun addRingedMoon(dome: Entity) {
+    val moon = Entity().apply { setName("pearl_moon") }
+    moon.components[TransformComponent::class.java]?.position = Vector3(-6.4f, 12.9f, -20f)
+    dome.addChild(moon)
+    val sphere = MeshResource.createSphere(1.65f)
+    val pearl = PhysicallyBasedMaterial.create(BlendingMode.OPAQUE).apply {
+        setBaseColor(Color4(2.6f, 2.05f, 3.1f, 1f))
+        setRoughness(0.76f)
+    }
+    try {
+        attachBox(moon, "lunar_disc", Vector3.ZERO, sphere, pearl)
+    } finally {
+        sphere.close()
+        pearl.close()
+    }
+    val moonlight = Color4(0.94f, 0.72f, 1f, 1f)
+    addLightSphere(moon, "lunar_light", 1.66f, moonlight, 0.38f)
+    addLightSphere(moon, "lunar_haze", 1.82f, moonlight, 0.10f)
+    val arcs = mutableListOf<MeshInstancesResource.Instance>()
+    for (ring in 0..1) {
+        val radius = 2.87f + ring * 0.32f
+        val width = if (ring == 0) 0.095f else 0.035f
+        for (i in 0 until 96) {
+            val angle = 2.0 * Math.PI * i / 96
+            val center = Vector3(radius * cos(angle).toFloat(), 0f, radius * sin(angle).toFloat())
+            val rotation = EulerAngles(0f, -i * 3.75f - 90f, 0f)
+            val size = Vector3(radius * 0.067f, width, width)
+            arcs.add(MeshInstancesResource.Instance("arc_${ring}_$i", Transform(center, rotation, size)))
+        }
+    }
+    val mesh = MeshResource.createBox(Vector3(1f, 1f, 1f))
+    val gold = UnlitMaterial.create().apply { setBaseColor(Color4(1f, 0.91f, 0.68f, 1f)) }
+    try {
+        val tilt = Quat(Vector3(0f, 0f, 1f), 0.38f)
+        val rings = attachBox(moon, "moon_rings", Vector3.ZERO, mesh, gold, tilt)
+        requireNotNull(rings.components[ModelComponent::class.java]).meshInstances =
+            MeshInstancesResource.create("lunar_arcs", arcs)
+    } finally {
+        mesh.close()
+        gold.close()
     }
 }
 
@@ -1416,11 +1499,23 @@ private inline fun forLayerSurface(
     val floor = assets.get(theme.floorAsset)
     val wall = assets.get(theme.wallAsset)
     val ivy = theme.wallAccentAsset?.let(assets::get) ?: wall
+    val skylights = geometry.triggerCenters.values.toSet() + geometry.layout.safeCells.getValue(MazeNode.S).center
+    val frameColor = if (theme == MazeLayerTheme.FUTURE) Color4(1f, 0.84f, 0.51f, 1f) else theme.entranceFrame
     geometry.floorRuns.forEachIndexed { index, run ->
         forFloorTile("floor_$index", run.width, run.center) { name, size, position ->
             emit(MazeSurfaceTile(name, size, position, Color4.WHITE, floor))
-            val ceilingPosition = Vector3(position.x, heightProfile.ceilingHeight, position.z)
-            emit(MazeSurfaceTile("ceiling_$name", size, ceilingPosition, theme.ceiling, null))
+            val y = heightProfile.ceilingHeight
+            if (skylights.any { it.x == position.x && it.z == position.z }) {
+                // Frame a 1.76 m opening inside this two-metre tile, leaving adjacent cells intact.
+                for (side in listOf(-1, 1)) {
+                    emit(MazeSurfaceTile("skylight_${name}_x$side", Vector3(2f, size.y, 0.12f),
+                        Vector3(position.x, y, position.z + side * 0.94f), frameColor, null))
+                    emit(MazeSurfaceTile("skylight_${name}_z$side", Vector3(0.12f, size.y, 1.76f),
+                        Vector3(position.x + side * 0.94f, y, position.z), frameColor, null))
+                }
+            } else {
+                emit(MazeSurfaceTile("ceiling_$name", size, Vector3(position.x, y, position.z), theme.ceiling, null))
+            }
         }
     }
 
