@@ -725,29 +725,22 @@ class MazeScene private constructor(
 
     private var mist: Entity? = null
     private var mistTransform: TransformComponent? = null
-    private var palmMarker: Entity? = null
+    private var palmMarker: PalmMarker? = null
     private var palmTarget: MazeLayer? = null
 
     /** Hand joints are in tracking space, outside the moving layer roots. */
     internal fun showPalm(center: Vector3?, target: MazeLayer? = null, scale: Float = 1f) {
         if (disposed) return
         if (center == null) {
-            palmMarker?.enabled = false
+            palmMarker?.root?.enabled = false
             return
         }
         if (palmMarker == null || palmTarget != target) {
-            palmMarker?.destroy(true)
+            palmMarker?.root?.destroy(true)
             palmMarker = createPalmMarker(root, target)
             palmTarget = target
         }
-        val marker = requireNotNull(palmMarker)
-        marker.components[TransformComponent::class.java]?.apply {
-            position = Vector3(center.x, center.y + 0.052f + scale * 0.042f, center.z)
-            scaleVector = Vector3(scale, scale, scale)
-            val phase = SystemClock.elapsedRealtime() % 6000L / 6000f
-            setQuaternion(Quat(Vector3(0f, 1f, 0f), phase * (2 * Math.PI).toFloat()))
-        }
-        marker.enabled = true
+        requireNotNull(palmMarker).show(center, scale, SystemClock.elapsedRealtime())
     }
 
     fun setCollectedStars(next: Set<String>) {
@@ -1476,7 +1469,23 @@ private fun addEntranceFrame(root: Entity, profile: MazeHeightProfile, theme: Ma
     addBox(lintel, "inlay", Vector3(2f * ENTRANCE_HALF_WIDTH, 0.04f, 0.24f), Vector3(0f, 0f, 0f), trim)
 }
 
-private fun createPalmMarker(root: Entity, target: MazeLayer?): Entity {
+private class PalmMarker(val root: Entity, private val orbits: List<TransformComponent>) {
+    fun show(center: Vector3, scale: Float, nowMs: Long) {
+        root.components[TransformComponent::class.java]?.apply {
+            position = Vector3(center.x, center.y + 0.052f + scale * 0.042f, center.z)
+            scaleVector = Vector3(scale, scale, scale)
+            setQuaternion(Quat(Vector3(0f, 1f, 0f), phase(nowMs, 6000L)))
+        }
+        // Spin inside the tilted planes, including the bright leading stars and their tails.
+        orbits[0].setQuaternion(Quat(Vector3(0f, 1f, 0f), phase(nowMs, 2200L)))
+        orbits[1].setQuaternion(Quat(Vector3(0f, 1f, 0f), -phase(nowMs, 3100L)))
+        root.enabled = true
+    }
+
+    private fun phase(nowMs: Long, period: Long) = (nowMs % period) * (2 * Math.PI / period).toFloat()
+}
+
+private fun createPalmMarker(root: Entity, target: MazeLayer?): PalmMarker {
     val marker = Entity().apply { setName("palm_time_slot") }
     root.addChild(marker)
     val color = when (target) {
@@ -1496,10 +1505,15 @@ private fun createPalmMarker(root: Entity, target: MazeLayer?): Entity {
         core.close()
         material.close()
     }
-    addLightSphere(marker, "time_inner", 0.033f, color, 0.22f)
+    val light = Color4(0.66f + 0.34f * color.red, 0.66f + 0.34f * color.green, 0.66f + 0.34f * color.blue, 1f)
+    addLightSphere(marker, "time_inner", 0.027f, color, 0.38f)
+    addLightSphere(marker, "time_glow", 0.034f, color, 0.16f)
     addLightSphere(marker, "time_aura", 0.052f, color, 0.07f)
     val ringMesh = MeshResource.createBox(Vector3(0.009f, 0.0018f, 0.0018f))
     val ringMaterial = UnlitMaterial.create().apply { setBaseColor(color) }
+    val dustMesh = MeshResource.createBox(Vector3(0.00095f, 0.00095f, 0.00095f))
+    val dustMaterial = UnlitMaterial.create().apply { setBaseColor(light) }
+    val orbits = mutableListOf<TransformComponent>()
     try {
         for (orbit in 0..1) {
             val radius = if (orbit == 0) 0.045f else 0.058f
@@ -1517,15 +1531,42 @@ private fun createPalmMarker(root: Entity, target: MazeLayer?): Entity {
                 )
             }
             val name = "time_orbit_$orbit"
-            val ring = attachBox(marker, name, Vector3.ZERO, ringMesh, ringMaterial, Quat(Vector3(1f, 0f, 0f), tilt))
+            val plane = Entity().apply {
+                setName("$name-plane")
+                components[TransformComponent::class.java]?.setQuaternion(Quat(Vector3(1f, 0f, 0f), tilt))
+            }
+            marker.addChild(plane)
+            val ring = attachBox(plane, name, Vector3.ZERO, ringMesh, ringMaterial)
+            orbits.add(requireNotNull(ring.components[TransformComponent::class.java]))
             requireNotNull(ring.components[ModelComponent::class.java]).meshInstances =
                 MeshInstancesResource.create(name, arcs)
+            val dust = attachBox(ring, "${name}_dust", Vector3.ZERO, dustMesh, dustMaterial)
+            val spacing = if (orbit == 0) -0.125 else 0.125
+            val sparks = List(40) { index ->
+                val trail = index % 10
+                val angle = (index / 10 * Math.PI / 2 + trail * spacing).toFloat()
+                val spread = 0.001f * trail
+                val distance = radius + spread * sin(index * 7f)
+                val size = if (trail == 0) 2.3f else 1.4f - 0.105f * trail
+                MeshInstancesResource.Instance(
+                    "spark_$index",
+                    Transform(
+                        Vector3(distance * sin(angle), spread * cos(index * 5f), distance * cos(angle)),
+                        EulerAngles(0f, Math.toDegrees(angle.toDouble()).toFloat(), 0f),
+                        Vector3(size * 1.7f, size, size),
+                    ),
+                )
+            }
+            requireNotNull(dust.components[ModelComponent::class.java]).meshInstances =
+                MeshInstancesResource.create("${name}_dust", sparks)
         }
     } finally {
+        dustMesh.close()
+        dustMaterial.close()
         ringMesh.close()
         ringMaterial.close()
     }
-    return marker
+    return PalmMarker(marker, orbits)
 }
 
 private fun addBox(
