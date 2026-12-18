@@ -21,7 +21,7 @@ private const val HAND_PERMISSION = "com.picovr.permission.HAND_TRACKING"
 internal class MazeControls(private val context: Context) {
     private val preferences = context.getSharedPreferences("maze_controls", Context.MODE_PRIVATE)
     private var selected by mutableStateOf(preferences.getBoolean("hands", false))
-    var palmSwitch by mutableStateOf(preferences.getBoolean("palm_switch", true))
+    var palmSwitch by mutableStateOf(preferences.getBoolean("palm_switch", false))
         private set
 
     fun togglePalmSwitch() {
