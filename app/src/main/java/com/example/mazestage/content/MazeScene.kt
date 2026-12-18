@@ -939,6 +939,7 @@ class MazeScene private constructor(
     fun tickGlow(deltaSeconds: Float) {
         glowClock += deltaSeconds
         if (glowClock < 0.05f) return
+        entranceModels.tick(glowClock)
         activeScene().animateGlow(glowClock)
         glowClock = 0f
     }
@@ -972,7 +973,7 @@ class MazeScene private constructor(
         refreshProps()
     }
 
-    suspend fun loadEntranceModels() = entranceModels.load(active)
+    suspend fun loadEntranceModels() = entranceModels.load()
 
     /** Props load after the entrance models so the first frame is not doubled. */
     suspend fun loadTriggerProps() {
