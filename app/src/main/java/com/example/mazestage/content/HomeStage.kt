@@ -1405,7 +1405,7 @@ private fun ControlSettings(controls: MazeControls) {
     Button(onClick = controls::togglePalmSwitch) {
         Text(if (controls.palmSwitch) "托掌握拳已开 · 恢复中指切层" else "改用托掌握拳切层")
     }
-    Text(if (controls.palmSwitch) "右手掌心朝上停稳 0.3 秒，看到时空球后握拳。放下手取消。仅本次运行有效。"
+    Text(if (controls.palmSwitch) "右手掌心朝上停稳 0.3 秒，看到时空球后握拳。放下手取消。设置会记住。"
         else "右手伸开食指，拇指捏中指切层。也可用左摇杆或点「前进一步」。")
     Text("仅在关内游玩时读取手势。")
 }
