@@ -125,6 +125,7 @@ internal class MazeSession(
     private var lastRoom: MazeNode = startNode
     private var physical: MazePoint? = null
     private var latestHeadsetRotation: Quat? = null
+    private var latestHeadsetPosition: Vector3? = null
     private var lastMs = 0L
     private var transition: MazeTransition? = null
     private var phase: MotionPhase? = null
@@ -202,14 +203,24 @@ internal class MazeSession(
 
     suspend fun toggleLayer(): Boolean = switchLayer(replay = false)
 
+    private fun switchAvailable(replay: Boolean) = !model.completed && transition == null &&
+        physical != null && !layerSwitchInProgress && (replay || debugReplay == null)
+
+    fun palmHead(nowMs: Long): Vector3? = latestHeadsetPosition?.takeIf {
+        switchAvailable(replay = false) && nowMs - lastMs in 0L..150L
+    }
+
+    private fun switchDestination(target: MazeWorldGeometry) =
+        MazeLayerMapping.destination(geometry, target, player, openEdgesNow())
+
+    fun hasSwitchDestination() = switchDestination(layerGeometries.getValue(activeLayer.toggled())) != null
+
     private suspend fun switchLayer(replay: Boolean): Boolean {
         switchBlockedByWall = false
-        if (model.completed || transition != null || physical == null || layerSwitchInProgress ||
-            (!replay && debugReplay != null)) return false
-        val edges = openEdgesNow()
+        if (!switchAvailable(replay)) return false
         val nextLayer = activeLayer.toggled()
         val nextGeometry = requireNotNull(layerGeometries[nextLayer])
-        val mappedPoint = MazeLayerMapping.destination(geometry, nextGeometry, player, edges)
+        val mappedPoint = switchDestination(nextGeometry)
         if (mappedPoint == null) {
             switchBlockedByWall = true
             audio?.play(MazeCue.BLOCKED)
@@ -266,12 +277,14 @@ internal class MazeSession(
     ) {
         val valid = headsetPosition.x.isFinite() && headsetPosition.z.isFinite() && headsetRotation.isFinite()
         if (!valid) {
+            latestHeadsetPosition = null
             Log.w(TAG, "hmd_tracking_invalid transition=${transition?.trigger}")
             return
         }
         if (model.completed) return
         val currentPhysical = MazePoint(headsetPosition.x, headsetPosition.z)
         latestHeadsetRotation = headsetRotation
+        latestHeadsetPosition = headsetPosition
         if (layerSwitchInProgress) {
             physical = currentPhysical
             lastMs = nowMs

@@ -63,6 +63,7 @@ import com.example.mazestage.input.MazeCommand
 import com.example.mazestage.input.MazeDebugKeyboard
 import com.example.mazestage.input.MazeHandInput
 import com.example.mazestage.input.MazeStepInput
+import com.example.mazestage.input.timePalm
 import com.example.mazestage.platform.MazeControls
 import com.example.mazestage.platform.SpatialApplication
 import kotlinx.coroutines.CancellationException
@@ -324,6 +325,7 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
             }
         }
         MazeScreen.HELP -> MazeHelp(
+            palmSwitch = controls.palmSwitch,
             returnLabel = if (helpReturnScreen == MazeScreen.PROFILES) "返回档案" else "返回当前页面",
             onSettings = { settingsOpen = true },
             onReturn = { screen = helpReturnScreen },
@@ -335,7 +337,8 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
             CenteredMenu("${current.title} · 地图 ${level.layoutHash.take(6).uppercase()}") {
                 ControlRow(controls) { settingsOpen = true }
                 Spacer(Modifier.height(16.dp))
-                Text(if (controls.handsEnabled) "张开左手，拇指捏食指前进，松开停步。右手捏食指左右移转向，捏中指切层。"
+                Text(if (controls.handsEnabled && controls.palmSwitch) "左手捏食指前进，右手捏食指左右移转向。右手托掌，看到时隙后握拳切层。"
+                    else if (controls.handsEnabled) "张开左手，拇指捏食指前进，松开停步。右手捏食指左右移转向，捏中指切层。"
                     else "用左摇杆移动，按右手 A 键切层。也可展开「移动与设置」用按钮行走。")
                 Spacer(Modifier.height(20.dp))
                 val side = if (layout.entrance.side == EntranceSide.LEFT) "左" else "右"
@@ -807,6 +810,7 @@ private fun MazeRuntime(
         Log.i("MazeStage", "maze_input playing=$playingState focused=$focused hands=${controls.handsEnabled}")
     }
     var handStatus by remember(session) { mutableStateOf("") }
+    var palmNotice by remember(session) { mutableStateOf("") }
     val guide = remember(session) { if (active.guided) MazeGuide() else null }
     var guidance by remember(session) { mutableStateOf("") }
     var expanded by remember(session) { mutableStateOf(false) }
@@ -823,8 +827,10 @@ private fun MazeRuntime(
             commandNotice = ""
         }
     }
-    LaunchedEffect(hands, tracking) {
+    LaunchedEffect(hands, tracking, controls.palmSwitch) {
         hands.clear()
+        palmNotice = ""
+        session.scene.showPalm(null)
         handStatus = ""
         trackingIssue = ""
         if (!tracking) return@LaunchedEffect
@@ -842,14 +848,22 @@ private fun MazeRuntime(
                 var firstPose = true
                 provider.dataFlow.collect { frame ->
                     trackingIssue = ""
+                    val nowMs = SystemClock.elapsedRealtime()
+                    val rightIndex = frame.right?.thumbGap(HandJoint.Index.INDEX_TIP)
+                    val palm = if (controls.palmSwitch) session.palmHead(nowMs)?.let { head ->
+                        val pinch = frame.rightPinch?.takeIf { it.isReady }?.pinchValue
+                        frame.right?.timePalm(head, (pinch ?: 0f) >= 0.9f || (rightIndex ?: 1f) <= 0.023f)
+                    } else null
                     hands.update(
                         frame.left?.thumbGap(HandJoint.Index.INDEX_TIP),
                         frame.right?.thumbGap(HandJoint.Index.MIDDLE_TIP),
-                        frame.right?.thumbGap(HandJoint.Index.INDEX_TIP),
-                        SystemClock.elapsedRealtime(),
+                        rightIndex,
+                        nowMs,
                         frame.leftPinch?.takeIf { it.isReady }?.pinchValue,
                         frame.right?.takeIf { it.handJoints.size >= 26 }
                             ?.get(HandJoint.Index.THUMB_TIP)?.position?.let(session::handLateral),
+                        palmMode = controls.palmSwitch,
+                        palmPose = palm,
                     )
                     if (firstPose && hands.tracked) {
                         firstPose = false
@@ -858,6 +872,8 @@ private fun MazeRuntime(
                 }
             } finally {
                 hands.clear()
+                session.scene.showPalm(null)
+                palmNotice = ""
                 provider.stop()
             }
         } catch (cancelled: CancellationException) {
@@ -908,7 +924,7 @@ private fun MazeRuntime(
     }
 
     fun hudClick(action: () -> Unit): () -> Unit = {
-        if (hands.acceptsClick(SystemClock.elapsedRealtime())) action()
+        if (focused && pendingCommand == null && hands.acceptsClick(SystemClock.elapsedRealtime())) action()
     }
 
     fun requestCommand(command: MazeCommand, source: String) {
@@ -917,7 +933,7 @@ private fun MazeRuntime(
             Log.i("MazeStage", "input_command source=$source command=$command applied=$applied layer=${session.activeLayer} " +
                 "state=${session.model.state} command_ms=${SystemClock.elapsedRealtime() - received}")
         }
-        if (!playingState || pendingCommand != null) {
+        if (!focused || !playingState || pendingCommand != null || hands.palm.preview != null) {
             report(false)
             return
         }
@@ -928,6 +944,10 @@ private fun MazeRuntime(
         runtimeScope.launch {
             try {
                 withFrameNanos { }
+                if (!focused || !playingState) {
+                    report(false)
+                    return@launch
+                }
                 val applied = when (command) {
                     MazeCommand.SWITCH_LAYER -> session.toggleLayer()
                     MazeCommand.RESET -> session.reset()
@@ -939,7 +959,7 @@ private fun MazeRuntime(
                     command == MazeCommand.SWITCH_LAYER && session.switchBlockedByWall -> "另一层这里是墙 · 先走出门框再切换"
                     session.model.completed -> "已到达出口，即将显示结算"
                     session.model.pendingTransition?.trigger == MazeTrigger.P2 -> "通道调整中 · 回到 P2 中央站稳，稍后再切层"
-                    session.model.pendingTransition != null -> "机关动作中 · 等门打开后松手再捏"
+                    session.model.pendingTransition != null -> "机关动作中 · 等门打开后重试"
                     else -> "暂时无法操作 · 请站稳，松手后重试"
                 }
                 updateHud()
@@ -961,7 +981,7 @@ private fun MazeRuntime(
         }
         DisposableEffect(session) {
             val unbind = MazeDebugKeyboard.bind(
-                canMove = { playingState && pendingCommand == null && !debugReplayRunning },
+                canMove = { focused && playingState && pendingCommand == null && !debugReplayRunning && hands.palm.preview == null },
             ) { onKeyboardCommand(it) }
             onDispose(unbind)
         }
@@ -1105,19 +1125,41 @@ private fun MazeRuntime(
             val layerEdge = layerNow && !layerHeld
             layerHeld = layerNow
             val nowMs = SystemClock.elapsedRealtime()
-            if (!tracking) hands.clear()
-            val handSwitch = hands.consumeSwitch(nowMs)
+            if (!tracking || !focused) hands.clear()
+            if (controls.palmSwitch && (!data.hmdPose.position.isFinite() || !data.hmdPose.rotation.isFinite() ||
+                    session.palmHead(nowMs) == null)) hands.palm.clear()
+            val confirmed = hands.consumeSwitch(nowMs)
+            val palm = hands.palm.preview
+            val previewing = palm != null
+            val palmAttempt = controls.palmSwitch && confirmed
+            val handSwitch = confirmed && (!palmAttempt || session.hasSwitchDestination())
+            if (previewing) {
+                val target = session.activeLayer.toggled().takeIf { session.hasSwitchDestination() }
+                if (palmNotice.isEmpty()) {
+                    Log.i("MazeStage", "palm_preview target=$target")
+                    if (BuildConfig.DEBUG) MazeDebugKeyboard.clearMovement()
+                }
+                session.scene.showPalm(palm, target, hands.palm.scale(nowMs))
+                palmNotice = if (target == null) "另一层这里是墙 · 放下手，走出门框再试"
+                    else "握拳切到${mazeLayerLabel(target)} · 放下手取消"
+            } else if (palmNotice.isNotEmpty()) {
+                session.scene.showPalm(null)
+                palmNotice = ""
+                Log.i("MazeStage", "palm_end confirmed=$confirmed allowed=$handSwitch")
+                if (palmAttempt && !handSwitch) commandNotice = "另一层这里是墙 · 先走出门框再切换"
+            }
             val handTurn = hands.turnDegrees(nowMs, controls.smoothTurning)
             if (handTurn != 0f && !controls.smoothTurning) Log.i("MazeStage", "hand_turn degrees=$handTurn")
             val handForward = hands.forward(nowMs)
             val walking = handForward > 0f && !resetEdge && !layerEdge && !handSwitch
-            if (walking || !playingState || !focused || debugReplayRunning) step.cancel()
+            if (walking || previewing || !playingState || !focused || debugReplayRunning) step.cancel()
             val stepping = step.active(nowMs)
             handStatus = when {
                 !tracking -> ""
                 hands.steering && controls.smoothTurning -> "平滑转向 · 右手左右移动，松开停转"
                 hands.steering -> "分段转向 · 向左或右移，回到起点后可再拨一次"
                 walking -> "前进中 · 松开左手停步，右手捏食指左右移动转向"
+                controls.palmSwitch && hands.tracked -> "右手掌心朝上停稳 · 时隙出现后握拳切层"
                 hands.readyToWalk -> "左食指前进 · 右食指捏住左右移转向 · 右中指切层"
                 hands.tracked -> "张开左手准备前进 · 右手捏食指左右移动转向"
                 else -> "未检测到手 · 请抬手张开手指，或点「前进一步」"
@@ -1133,13 +1175,16 @@ private fun MazeRuntime(
                 },
                 paceTogglePressed = playingState && (paceEdge || changePace),
                 nowMs = nowMs,
-                allowMovement = playingState && !resetEdge && !layerEdge && !handSwitch && pendingCommand == null,
+                allowMovement = focused && playingState && !previewing && !confirmed &&
+                    !resetEdge && !layerEdge && pendingCommand == null,
                 turnDegrees = handTurn,
                 keyboardStick = if (BuildConfig.DEBUG) MazeDebugKeyboard.sampleMovement() else null,
             )
             changePace = false
-            if (playingState) {
-                if (resetEdge) requestCommand(MazeCommand.RESET, "controller")
+            if (focused && playingState && !previewing) {
+                if (palmAttempt) {
+                    if (handSwitch) requestCommand(MazeCommand.SWITCH_LAYER, "palm")
+                } else if (resetEdge) requestCommand(MazeCommand.RESET, "controller")
                 else if (layerEdge) requestCommand(MazeCommand.SWITCH_LAYER, "controller")
                 else if (handSwitch) requestCommand(MazeCommand.SWITCH_LAYER, "hand")
             }
@@ -1192,7 +1237,7 @@ private fun MazeRuntime(
                             when {
                                 finished -> Text("已通关 · 正在返回结算窗口", style = PicoTheme.typography.headlineMedium)
                                 showingHelp -> Box(Modifier.height(640.dp)) {
-                                    MazeHelp("继续游戏") { showingHelp = false }
+                                    MazeHelp("继续游戏", controls.palmSwitch) { showingHelp = false }
                                 }
                                 showingSettings -> {
                                     Text("控制设置 · 已暂停", style = PicoTheme.typography.headlineMedium)
@@ -1227,6 +1272,7 @@ private fun MazeRuntime(
                                         debugReplayRunning -> debugReplayStatus?.message ?: "Debug 回放进行中…"
                                         pendingCommand == MazeCommand.SWITCH_LAYER -> "正在切换时间层…"
                                         !focused -> "追踪已暂停 · 请返回迷宫"
+                                        palmNotice.isNotEmpty() -> palmNotice
                                         commandNotice.isNotEmpty() -> commandNotice
                                         nearbyInscription != null -> "此处有碑文 · 可原地切到未来，开启现在的支路"
                                         nearBearing -> "墙上有轴承 · 走近推开，抄一条近路"
@@ -1324,8 +1370,14 @@ private fun ControlSettings(controls: MazeControls) {
     }
     Text("进场先张开左手，拇指捏住食指前进，松开停步。")
     Text("右手拇指捏住食指，左右移动超过 3 厘米转向。轻捏点菜单。")
-    Text("右手伸开食指，拇指捏中指切层。也可用左摇杆或点「前进一步」。")
-    Text("自动记住这台设备上的选择，仅在关内游玩时读取手势。")
+    if (BuildConfig.DEBUG) {
+        Button(onClick = controls::togglePalmSwitch) {
+            Text(if (controls.palmSwitch) "实验 · 托掌握拳已开，点此恢复中指" else "实验 · 改用托掌握拳切层")
+        }
+    }
+    Text(if (controls.palmSwitch) "右手掌心朝上，目视前方。时隙出现后握拳，放下手取消。仅本次运行有效。"
+        else "右手伸开食指，拇指捏中指切层。也可用左摇杆或点「前进一步」。")
+    Text("仅在关内游玩时读取手势。")
 }
 
 private const val HELP_TITLE = "手势与操作说明"
@@ -1377,7 +1429,7 @@ private enum class HelpTopic(val label: String, vararg val lines: String) {
 }
 
 @Composable
-private fun MazeHelp(returnLabel: String, onSettings: (() -> Unit)? = null, onReturn: () -> Unit) {
+private fun MazeHelp(returnLabel: String, palmSwitch: Boolean, onSettings: (() -> Unit)? = null, onReturn: () -> Unit) {
     var topic by remember { mutableStateOf(HelpTopic.HANDS) }
     CenteredMenu(topic.label) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1391,7 +1443,11 @@ private fun MazeHelp(returnLabel: String, onSettings: (() -> Unit)? = null, onRe
                 modifier = Modifier.weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(topic.lines.size) { index -> Text(topic.lines[index]) }
+                items(topic.lines.size) { index ->
+                    val line = topic.lines[index]
+                    Text(if (palmSwitch && line.startsWith("右手切层"))
+                        "右手切层　目视前方，掌心向上托稳，等时隙出现再握拳。放下手取消。" else line)
+                }
             }
         }
         Spacer(Modifier.height(16.dp))

@@ -1,0 +1,30 @@
+{
+  "goal": "在 Debug 控制设置中试用右手托掌预览、握拳切换时间层。与默认中指捏合互斥，允许随时切回。",
+  "automated": {
+    "张掌停稳 300 ms，再握拳 120 ms 只产生一次切换，重新张掌可再试": [
+      "input.MazePalmGestureTest.stableOpenThenFistSwitchesExactlyOnceAndRearms"
+    ],
+    "拒绝掌心朝脸、捏合、无效掌心，允许一根指尖丢失": [
+      "input.MazePalmGestureTest.rightPalmGeometryRejectsFacingHeadPinchAndBadTracking",
+      "input.MazePalmGestureTest.missingPalmCenterCannotProduceAGestureAtTrackingOrigin"
+    ],
+    "预览时停步、停转、屏蔽点击，放下手、超时、暂停或追踪过期后取消": [
+      "input.MazePalmGestureTest.movementPinchesAndClicksAreSuppressedDuringPreview",
+      "input.MazePalmGestureTest.timeoutLoweringPauseAndMissingFramesCancel"
+    ],
+    "移动的手或单独握拳不能切层，实验模式禁用中指切层，默认模式仍可捏中指": [
+      "input.MazePalmGestureTest.movingOpenHandAndMiddlePinchCannotSwitchInPalmMode",
+      "input.MazeHandInputTest.middlePinchSwitchesOnceUntilReleasedAndClearsWalking"
+    ],
+    "第一堵时间墙允许在墙前原地切层，门框内目标落点受阻": [
+      "content.MazeDualLayerTest.firstWallOpensInFutureWithoutMovingThePlayer"
+    ]
+  },
+  "device": {
+    "switch": "首次体验 A37E23 空地，目视前方往返切层 20 次。记录一次成功数、漏识别、重复切换、Home 图标与系统菜单次数。试验目标为至少 19 次一次成功，重复切换和意外系统菜单均为 0。",
+    "home": "看向掌心做 10 次托掌握拳，单独记录 Home 图标和误入系统菜单次数。出现图标遮挡时隙或误入菜单则需调整。主动调用一次系统 Home，返回后须重新托掌，无补发动作或漂移。",
+    "cancel": "左右转向、普通握拳、点 HUD、托掌后放下、手移出视野各做 5 次。均无意外切层或菜单点击，预览结束后能正常用按钮、手柄和手势移动。",
+    "wall": "墙前托掌出现目标层色的断环和菱形，握拳收束后世界波纹与音效同步。穿墙时在门框内托掌显示橙色受阻，握拳不切层。走出后再次托掌可切换。",
+    "fallback": "切回中指模式验证切层与食指转向，重启应用确认默认中指。记录同图中指切换 20 次的一次成功数及舒适度，用于决定下一版默认手势。"
+  }
+}

@@ -42,6 +42,7 @@ internal class MazeHandInput {
     }
 
     private val walk = Pinch(240L)
+    val palm = MazePalmGesture()
     private val switch = Pinch(350L)
     private val steer = Pinch(250L)
     private var origin: Float? = null
@@ -58,6 +59,7 @@ internal class MazeHandInput {
     val readyToWalk get() = walk.armed
 
     fun clear() {
+        palm.clear()
         walk.clear()
         switch.clear()
         steer.clear()
@@ -75,14 +77,30 @@ internal class MazeHandInput {
     fun update(
         leftIndex: Float?, rightMiddle: Float?, rightIndex: Float?, nowMs: Long, leftPinch: Float? = null,
         rightLateral: Float? = null,
+        palmMode: Boolean = false,
+        palmPose: PalmPose? = null,
     ) {
         expire(nowMs)
         lastFrameMs = nowMs
-        tracked = leftIndex != null || rightMiddle != null || leftPinch != null
+        tracked = leftIndex != null || rightMiddle != null || leftPinch != null || palmPose != null
+        val wasPreviewing = palm.preview != null
+        palm.update(if (palmMode) palmPose else null, nowMs)
+        if (palm.preview != null || wasPreviewing) {
+            walk.clear()
+            walkingSince = null
+            switch.clear()
+            switchPending = false
+            steer.clear()
+            origin = null
+            snapped = false
+            lastTurnMs = null
+            suppressClickUntil = nowMs + 250L
+            return
+        }
         walk.update(leftIndex, nowMs, leftPinch)
         val wasSwitching = switch.active
         val rightFree = rightIndex != null && rightIndex >= 0.035f
-        switch.update(if (rightFree) rightMiddle else null, nowMs)
+        switch.update(if (rightFree && !palmMode) rightMiddle else null, nowMs)
         val canSteer = rightLateral != null && rightLateral.isFinite() && rightMiddle != null && rightMiddle >= 0.035f
         steer.update(if (canSteer) rightIndex else null, nowMs)
         if (steer.held && rightLateral != null) {
@@ -111,12 +129,16 @@ internal class MazeHandInput {
 
     fun consumeSwitch(nowMs: Long): Boolean {
         expire(nowMs)
+        if (palm.confirmed) {
+            palm.clear()
+            return true
+        }
         val requested = switchPending
         switchPending = false
         return requested
     }
 
-    fun acceptsClick(nowMs: Long) = nowMs >= suppressClickUntil
+    fun acceptsClick(nowMs: Long) = palm.preview == null && nowMs >= suppressClickUntil
 
     fun turnDegrees(nowMs: Long, smooth: Boolean): Float {
         expire(nowMs)

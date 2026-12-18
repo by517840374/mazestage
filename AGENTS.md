@@ -1,5 +1,13 @@
 # MazeStage 工程交接
 
+## 功能开发与验收
+
+处理玩法、输入、空间界面、存档、新功能或缺陷时，按项目技能 [mazestage-dev](.agents/skills/mazestage-dev/SKILL.md) 执行。可以直接调用 `$mazestage-dev`。按任务规模选择流程，单点修改可直接复现、修复和验证。需要跨模块或头显验收时，把行为、具名测试和实测步骤保存在 docs/specs，参照 [托掌切层](docs/specs/palm-switch.json)。
+
+从工程根执行 `python -X utf8 .agents/skills/mazestage-dev/scripts/verify.py` 跑全量单测与 Debug 构建。追加规格路径核对该功能。退出码 0 为所选检查通过，1 为失败，2 为自动检查通过且仍需设备记录。头显实测按当前 APK 与规格指纹续接。
+
+## 工程背景
+
 - 最新环境改动见 [两层视觉与入口前庭（2026-12-01）](evidence/layer-visual-forecourt-20261201.md)。运行修复、切层性能历史和真机待验证项见 [双层运行时修复（2026-12-01）](docs/handoff-20261201-runtime.md)。
 
 - 工程根是本文件所在目录；迁移说明见 `docs/porting.md`，当前俯视图见 `docs/maze-layout-v2.svg`。

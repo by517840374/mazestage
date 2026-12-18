@@ -705,6 +705,28 @@ class MazeScene private constructor(
 
     private var mist: Entity? = null
     private var mistTransform: TransformComponent? = null
+    private var palmMarker: Entity? = null
+    private var palmTarget: MazeLayer? = null
+
+    /** Hand joints are in tracking space, outside the moving layer roots. */
+    internal fun showPalm(center: Vector3?, target: MazeLayer? = null, scale: Float = 1f) {
+        if (disposed) return
+        if (center == null) {
+            palmMarker?.enabled = false
+            return
+        }
+        if (palmMarker == null || palmTarget != target) {
+            palmMarker?.destroy(true)
+            palmMarker = createPalmMarker(root, target)
+            palmTarget = target
+        }
+        val marker = requireNotNull(palmMarker)
+        marker.components[TransformComponent::class.java]?.apply {
+            position = Vector3(center.x, center.y + 0.052f + scale * 0.042f, center.z)
+            scaleVector = Vector3(scale, scale, scale)
+        }
+        marker.enabled = true
+    }
 
     fun setCollectedStars(next: Set<String>) {
         collectedStars = next.toSet()
@@ -1492,6 +1514,33 @@ private fun addEntranceFrame(root: Entity, profile: MazeHeightProfile, theme: Ma
     val lintel = addBox(root, "entrance_lintel", Vector3(2f * ENTRANCE_HALF_WIDTH, 0.22f, 0.23f),
         Vector3(0f, profile.wallHeight - 0.11f, 0f), casing)
     addBox(lintel, "inlay", Vector3(2f * ENTRANCE_HALF_WIDTH, 0.04f, 0.24f), Vector3(0f, 0f, 0f), trim)
+}
+
+private fun createPalmMarker(root: Entity, target: MazeLayer?): Entity {
+    val marker = Entity().apply { setName("palm_time_slot") }
+    root.addChild(marker)
+    val color = when (target) {
+        MazeLayer.FUTURE -> Color4(0.86f, 0.89f, 1f, 1f)
+        MazeLayer.NOW -> MazeLayerTheme.NOW.entranceFrame
+        null -> Color4(1f, 0.31f, 0.06f, 1f)
+    }
+    val crystal = addBox(marker, "core", Vector3(0.022f, 0.022f, 0.022f), Vector3.ZERO, color)
+    crystal.components[TransformComponent::class.java]?.setQuaternion(Quat(Vector3(0f, 0f, 1f), 0.7854f))
+    val mesh = MeshResource.createBox(Vector3(0.014f, 0.003f, 0.003f))
+    val material = UnlitMaterial.create()
+    try {
+        material.setBaseColor(color)
+        for (segment in 0 until 16) {
+            if (segment % 8 == 0) continue
+            val angle = (segment * Math.PI / 8).toFloat()
+            val position = Vector3(0.038f * sin(angle), 0f, 0.038f * cos(angle))
+            attachBox(marker, "arc_$segment", position, mesh, material, Quat(Vector3(0f, 1f, 0f), angle))
+        }
+    } finally {
+        mesh.close()
+        material.close()
+    }
+    return marker
 }
 
 private fun addBox(

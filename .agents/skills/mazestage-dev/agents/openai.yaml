@@ -1,0 +1,4 @@
+interface:
+  display_name: "MazeStage 功能开发与验收"
+  short_description: "把迷宫玩法需求写成验收场景，运行回归测试、构建并核对头显实测证据"
+  default_prompt: "使用 $mazestage-dev 为 MazeStage 实现一个功能，按验收场景验证并报告真机待测项。"
