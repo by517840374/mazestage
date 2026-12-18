@@ -9,8 +9,8 @@ private val tips = listOf(Index.INDEX_TIP, Index.MIDDLE_TIP, Index.RING_TIP, Ind
 internal data class PalmPose(val center: Vector3, val open: Boolean, val fist: Boolean)
 
 /** Right hand only. The SDK reports global positions in metres. */
-internal fun HandPose.timePalm(head: Vector3, pinching: Boolean): PalmPose? {
-    if (handJoints.size < 26 || !head.isFinite() || pinching) return null
+internal fun HandPose.timePalm(head: Vector3, pinching: Boolean, allowFist: Boolean = false): PalmPose? {
+    if (handJoints.size < 26 || !head.isFinite()) return null
     val center = this[Index.PALM].position
     val wrist = this[Index.WRIST].position
     val index = this[Index.INDEX_PROXIMAL].position
@@ -39,7 +39,10 @@ internal fun HandPose.timePalm(head: Vector3, pinching: Boolean): PalmPose? {
         if (distance <= 0.91f) curled++
     }
     if (valid < 3) return null
-    return PalmPose(center, open = extended >= 3 && curled == 0, fist = curled >= 3 && extended == 0)
+    val fist = curled >= 3 && extended == 0
+    // During a natural close the thumb can touch the index before the fist is complete.
+    if (pinching && (!allowFist || extended > 0)) return null
+    return PalmPose(center, open = extended >= 3 && curled == 0, fist = fist)
 }
 
 internal class MazePalmGesture {

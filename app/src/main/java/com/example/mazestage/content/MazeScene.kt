@@ -5,6 +5,7 @@ import android.util.Log
 import com.pico.spatial.core.ecs.DirectionalLightComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.GroundShadowComponent
+import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.ModelEntity
 import com.pico.spatial.core.ecs.ParticleComponent
 import com.pico.spatial.core.ecs.PointLightComponent
@@ -25,13 +26,16 @@ import com.pico.spatial.core.ecs.resource.Material
 import com.pico.spatial.core.ecs.resource.MaterialCullingMode
 import com.pico.spatial.core.ecs.resource.MaterialTextureParameter
 import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
+import com.pico.spatial.core.ecs.resource.MeshInstancesResource
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
 import com.pico.spatial.core.ecs.resource.SamplerWrapMode
 import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
+import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Quat
+import com.pico.spatial.core.math.Transform
 import com.pico.spatial.core.math.Vector3
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -410,7 +414,7 @@ private class MazeLayerScene private constructor(
             dynamicWalls[passageKey] = if (openIn == null) {
                 addTexturedWall(contentRoot, name, size, position, wallTexture, theme)
             } else {
-                addTimeWall(contentRoot, name, size, position, openIn, heightProfile)
+                addTimeWall(contentRoot, name, size, position, openIn, heightProfile, wallTexture, theme)
             }
         }
         dynamicWalls.forEach { (key, wall) -> wall.enabled = key in closed }
@@ -740,6 +744,8 @@ class MazeScene private constructor(
         marker.components[TransformComponent::class.java]?.apply {
             position = Vector3(center.x, center.y + 0.052f + scale * 0.042f, center.z)
             scaleVector = Vector3(scale, scale, scale)
+            val phase = SystemClock.elapsedRealtime() % 6000L / 6000f
+            setQuaternion(Quat(Vector3(0f, 1f, 0f), phase * (2 * Math.PI).toFloat()))
         }
         marker.enabled = true
     }
@@ -1361,20 +1367,13 @@ private fun addTexturedWall(
         .use { resources -> resources.attach(root, tile) }
 }
 
-/** Four crossed additive-ish light planes that pulse around an uncollected star. */
+/** Nested translucent spheres add a soft volume around each crystal. */
 private fun addStarGlow(parent: Entity, id: String, position: Vector3): Entity {
-    val violet = Color4(0.78f, 0.5f, 1f, 1f)
-    val glint = Color4(0.9f, 0.78f, 1f, 1f)
     val glow = Entity().apply { setName("star_glow_$id") }
     parent.addChild(glow)
-    addGlowPlane(glow, "glow_a", Vector3(0.78f, 0.78f, 0.06f), violet)
-    addGlowPlane(glow, "glow_b", Vector3(0.06f, 0.78f, 0.78f), violet)
-    addGlowPlane(glow, "glow_c", Vector3(0.44f, 0.06f, 0.06f), glint)
-    addGlowPlane(glow, "glow_d", Vector3(0.06f, 0.44f, 0.06f), glint)
-    glow.components[TransformComponent::class.java]?.apply {
-        this.position = position
-        setQuaternion(Quat(Vector3(0f, 1f, 0f), 0f))
-    }
+    glow.components[TransformComponent::class.java]?.position = position
+    addLightSphere(glow, "halo_outer", 0.28f, Color4(0.65f, 0.24f, 1f, 1f), 0.06f)
+    addLightSphere(glow, "halo_inner", 0.18f, Color4(0.83f, 0.58f, 1f, 1f), 0.10f)
     return glow
 }
 
@@ -1418,17 +1417,19 @@ private fun addStarDust(parent: Entity, id: String, position: Vector3): Entity? 
     return dust
 }
 
-private fun addGlowPlane(parent: Entity, name: String, size: Vector3, color: Color4) {
-    val mesh = MeshResource.createBox(size)
-    val material = UnlitMaterial.create(BlendingMode.ADD)
+/** Additive shells retain depth without opaque edges. */
+private fun addLightSphere(parent: Entity, name: String, radius: Float, color: Color4, opacity: Float) {
+    val mesh = MeshResource.createSphere(radius)
+    val material = UnlitMaterial.create(BlendingMode.ADD).apply {
+        setBaseColor(color)
+        setOpacity(opacity)
+        setDepthWrite(false)
+    }
     try {
-        material.setBaseColor(color)
-        material.setOpacity(0.85f)
-        material.setDepthWrite(false)
-        attachBox(parent, name, Vector3(0f, 0f, 0f), mesh, material)
+        attachBox(parent, name, Vector3.ZERO, mesh, material)
     } finally {
-        material.close()
         mesh.close()
+        material.close()
     }
 }
 
@@ -1479,25 +1480,50 @@ private fun createPalmMarker(root: Entity, target: MazeLayer?): Entity {
     val marker = Entity().apply { setName("palm_time_slot") }
     root.addChild(marker)
     val color = when (target) {
-        MazeLayer.FUTURE -> Color4(0.86f, 0.89f, 1f, 1f)
-        MazeLayer.NOW -> MazeLayerTheme.NOW.entranceFrame
+        MazeLayer.FUTURE -> Color4(0.50f, 0.35f, 1f, 1f)
+        MazeLayer.NOW -> Color4(0.05f, 0.85f, 0.56f, 1f)
         null -> Color4(1f, 0.31f, 0.06f, 1f)
     }
-    val crystal = addBox(marker, "core", Vector3(0.022f, 0.022f, 0.022f), Vector3.ZERO, color)
-    crystal.components[TransformComponent::class.java]?.setQuaternion(Quat(Vector3(0f, 0f, 1f), 0.7854f))
-    val mesh = MeshResource.createBox(Vector3(0.014f, 0.003f, 0.003f))
-    val material = UnlitMaterial.create()
+    // Keep a solid silhouette against the bright walls, with a translucent corona.
+    val core = MeshResource.createSphere(0.024f)
+    val material = PhysicallyBasedMaterial.create(BlendingMode.OPAQUE).apply {
+        setBaseColor(color)
+        setRoughness(0.24f)
+    }
     try {
-        material.setBaseColor(color)
-        for (segment in 0 until 16) {
-            if (segment % 8 == 0) continue
-            val angle = (segment * Math.PI / 8).toFloat()
-            val position = Vector3(0.038f * sin(angle), 0f, 0.038f * cos(angle))
-            attachBox(marker, "arc_$segment", position, mesh, material, Quat(Vector3(0f, 1f, 0f), angle))
+        attachBox(marker, "time_core", Vector3.ZERO, core, material)
+    } finally {
+        core.close()
+        material.close()
+    }
+    addLightSphere(marker, "time_inner", 0.033f, color, 0.22f)
+    addLightSphere(marker, "time_aura", 0.052f, color, 0.07f)
+    val ringMesh = MeshResource.createBox(Vector3(0.009f, 0.0018f, 0.0018f))
+    val ringMaterial = UnlitMaterial.create().apply { setBaseColor(color) }
+    try {
+        for (orbit in 0..1) {
+            val radius = if (orbit == 0) 0.045f else 0.058f
+            val tilt = if (orbit == 0) 0.45f else -0.9f
+            val arcs = (0 until 32).filter { it % 8 != 0 }.map { segment ->
+                val degrees = segment * 360f / 32f
+                val angle = Math.toRadians(degrees.toDouble()).toFloat()
+                MeshInstancesResource.Instance(
+                    "arc_$segment",
+                    Transform(
+                        Vector3(radius * sin(angle), 0f, radius * cos(angle)),
+                        EulerAngles(0f, degrees, 0f),
+                        Vector3(1f, 1f, 1f),
+                    ),
+                )
+            }
+            val name = "time_orbit_$orbit"
+            val ring = attachBox(marker, name, Vector3.ZERO, ringMesh, ringMaterial, Quat(Vector3(1f, 0f, 0f), tilt))
+            requireNotNull(ring.components[ModelComponent::class.java]).meshInstances =
+                MeshInstancesResource.create(name, arcs)
         }
     } finally {
-        mesh.close()
-        material.close()
+        ringMesh.close()
+        ringMaterial.close()
     }
     return marker
 }
@@ -1539,6 +1565,8 @@ private fun addTimeWall(
     position: Vector3,
     openLayer: MazeLayer,
     heightProfile: MazeHeightProfile,
+    texture: TextureResource,
+    theme: MazeLayerTheme,
 ): Entity {
     val wallHeight = heightProfile.wallHeight
     val across = size.x > size.z
@@ -1549,16 +1577,15 @@ private fun addTimeWall(
     root.addChild(frame)
     val energy = if (openLayer == MazeLayer.FUTURE) Color4(0.08f, 0.86f, 1f, 1f)
         else Color4(1f, 0.48f, 0.08f, 1f)
-    val glow = addBox(frame, name, size, Vector3(0f, position.y, 0f), Color4(0.05f, 0.1f, 0.16f, 1f))
-    val strip = if (across) Vector3(0.06f, 2.3f, 0.17f) else Vector3(0.17f, 2.3f, 0.06f)
+    val glow = addTexturedWall(frame, name, size, Vector3(0f, position.y, 0f), texture, theme)
+    // Side walls already rotate their children. The textured face always spans local X.
+    val strip = Vector3(0.035f, wallHeight - 0.32f, 0.15f)
     for (offset in listOf(-0.72f, 0f, 0.72f)) {
-        val height = 1.2f - heightProfile.wallCenterY
-        val local = if (across) Vector3(offset, height, 0f) else Vector3(0f, height, offset)
-        addBox(glow, "time_stripe_$offset", strip, local, energy)
+        addBox(glow, "time_stripe_$offset", strip, Vector3(offset, -0.06f, 0f), energy)
     }
-    val casing = if (openLayer == MazeLayer.FUTURE) Color4(0.72f, 0.73f, 0.77f, 1f)
+    val casing = if (theme == MazeLayerTheme.FUTURE) Color4(0.85f, 0.83f, 0.76f, 1f)
         else Color4(0.13f, 0.22f, 0.2f, 1f)
-    val trim = if (openLayer == MazeLayer.FUTURE) Color4(0.66f, 0.62f, 0.52f, 1f)
+    val trim = if (theme == MazeLayerTheme.FUTURE) Color4(0.78f, 0.66f, 0.4f, 1f)
         else Color4(0.52f, 0.34f, 0.17f, 1f)
     val jambWidth = 0.18f
     for ((side, sign) in listOf("left" to -1f, "right" to 1f)) {

@@ -25,7 +25,7 @@ internal class MazeControls(private val context: Context) {
         private set
 
     fun togglePalmSwitch() {
-        if (BuildConfig.DEBUG) palmSwitch = !palmSwitch
+        palmSwitch = !palmSwitch
     }
 
     var smoothTurning by mutableStateOf(preferences.getBoolean("smooth_turning", false))

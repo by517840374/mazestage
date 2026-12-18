@@ -51,8 +51,24 @@ class MazePalmGestureTest {
         assertNull(pose(0.035f, missing = 2).timePalm(head, false))
         assertNull(pose(0.11f, side = -1f).timePalm(head, false))
         assertNull(pose(0.11f).timePalm(center + Vector3(0f, 0.6f, 0.25f), false))
-        assertNull(pose(0.11f).timePalm(head, true))
+        assertNull(pose(0.11f).timePalm(head, true, allowFist = true))
         assertNull(pose(1.5f).timePalm(head, false))
+    }
+
+    @Test fun naturalFistMayTouchIndexOnlyAfterPreview() {
+        val fist = pose(0.035f)
+        assertNull(fist.timePalm(head, true))
+        preview()
+        assertNull(pose(0.11f).timePalm(head, true, allowFist = true))
+        // The thumb can touch the index while the fingers are still curling.
+        frame(350, pose(0.062f).timePalm(head, true, allowFist = hands.palm.preview != null))
+        assertEquals(center, hands.palm.preview)
+        assertFalse(hands.consumeSwitch(350))
+        for (time in listOf(400L, 460L, 520L)) {
+            frame(time, fist.timePalm(head, true, allowFist = hands.palm.preview != null))
+        }
+        assertTrue(hands.consumeSwitch(520))
+        assertFalse(hands.consumeSwitch(550))
     }
 
     @Test fun stableOpenThenFistSwitchesExactlyOnceAndRearms() {

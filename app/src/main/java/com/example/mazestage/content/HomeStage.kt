@@ -337,7 +337,7 @@ internal fun HomeStage(home: MazeHomeState, immersive: Boolean) = with(home) {
             CenteredMenu("${current.title} · 地图 ${level.layoutHash.take(6).uppercase()}") {
                 ControlRow(controls) { settingsOpen = true }
                 Spacer(Modifier.height(16.dp))
-                Text(if (controls.handsEnabled && controls.palmSwitch) "左手捏食指前进，右手捏食指左右移转向。右手托掌，看到时隙后握拳切层。"
+                Text(if (controls.handsEnabled && controls.palmSwitch) "左手捏食指前进，右手捏食指左右移转向。右手托掌，看到时空球后握拳切层。"
                     else if (controls.handsEnabled) "张开左手，拇指捏食指前进，松开停步。右手捏食指左右移转向，捏中指切层。"
                     else "用左摇杆移动，按右手 A 键切层。也可展开「移动与设置」用按钮行走。")
                 Spacer(Modifier.height(20.dp))
@@ -859,7 +859,11 @@ private fun MazeRuntime(
                     val rightIndex = frame.right?.thumbGap(HandJoint.Index.INDEX_TIP)
                     val palm = if (controls.palmSwitch) session.palmHead(nowMs)?.let { head ->
                         val pinch = frame.rightPinch?.takeIf { it.isReady }?.pinchValue
-                        frame.right?.timePalm(head, (pinch ?: 0f) >= 0.9f || (rightIndex ?: 1f) <= 0.023f)
+                        frame.right?.timePalm(
+                            head,
+                            pinching = (pinch ?: 0f) >= 0.9f || (rightIndex ?: 1f) <= 0.023f,
+                            allowFist = hands.palm.preview != null,
+                        )
                     } else null
                     hands.update(
                         frame.left?.thumbGap(HandJoint.Index.INDEX_TIP),
@@ -1184,7 +1188,7 @@ private fun MazeRuntime(
                 hands.steering && controls.smoothTurning -> "平滑转向 · 右手左右移动，松开停转"
                 hands.steering -> "分段转向 · 向左或右移，回到起点后可再拨一次"
                 walking -> "前进中 · 松开左手停步，右手捏食指左右移动转向"
-                controls.palmSwitch && hands.tracked -> "右手掌心朝上停稳 · 时隙出现后握拳切层"
+                controls.palmSwitch && hands.tracked -> "右手掌心朝上停稳 · 时空球出现后握拳切层"
                 hands.readyToWalk -> "左食指前进 · 右食指捏住左右移转向 · 右中指切层"
                 hands.tracked -> "张开左手准备前进 · 右手捏食指左右移动转向"
                 else -> "未检测到手 · 请抬手张开手指，或点「前进一步」"
@@ -1237,14 +1241,15 @@ private fun MazeRuntime(
     val hud = remember(session) {
         Entity().apply {
             components.set(AnchorComponent(AnchorTarget.createCameraTarget()).apply {
-                positionOffset = Vector3(0f, -0.26f, -1f)
+                positionOffset = Vector3(0f, -0.42f, -1.25f)
             })
         }
     }
     DisposableEffect(hud) { onDispose { hud.destroy(true) } }
-    LaunchedEffect(hud, showingHelp, showingSettings) {
-        val height = if (showingHelp || showingSettings) 0f else -0.26f
-        hud.components[AnchorComponent::class.java]?.positionOffset = Vector3(0f, height, -1f)
+    val menuOpen = showingHelp || showingSettings
+    LaunchedEffect(hud, menuOpen) {
+        hud.components[AnchorComponent::class.java]?.positionOffset =
+            if (menuOpen) Vector3(0f, 0f, -1f) else Vector3(0f, -0.42f, -1.25f)
     }
     val links = remember(active.layout) { MazeCrossLayerPlan.links(active.layout) }
     key(session) {
@@ -1254,7 +1259,9 @@ private fun MazeRuntime(
                 AttachmentPanel("maze-controls") {
                     PicoTheme {
                         Column(
-                            Modifier.width(820.dp).background(Color(0xF5E3EAE4), RoundedCornerShape(24.dp)).padding(14.dp),
+                            Modifier.width(if (menuOpen) 820.dp else 720.dp)
+                                .background(Color(if (menuOpen) 0xF5E3EAE4 else 0xDEE3EAE4), RoundedCornerShape(24.dp))
+                                .padding(if (menuOpen) 14.dp else 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -1395,12 +1402,10 @@ private fun ControlSettings(controls: MazeControls) {
     }
     Text("进场先张开左手，拇指捏住食指前进，松开停步。")
     Text("右手拇指捏住食指，左右移动超过 3 厘米转向。轻捏点菜单。")
-    if (BuildConfig.DEBUG) {
-        Button(onClick = controls::togglePalmSwitch) {
-            Text(if (controls.palmSwitch) "实验 · 托掌握拳已开，点此恢复中指" else "实验 · 改用托掌握拳切层")
-        }
+    Button(onClick = controls::togglePalmSwitch) {
+        Text(if (controls.palmSwitch) "托掌握拳已开 · 恢复中指切层" else "改用托掌握拳切层")
     }
-    Text(if (controls.palmSwitch) "右手掌心朝上，目视前方。时隙出现后握拳，放下手取消。仅本次运行有效。"
+    Text(if (controls.palmSwitch) "右手掌心朝上停稳 0.3 秒，看到时空球后握拳。放下手取消。仅本次运行有效。"
         else "右手伸开食指，拇指捏中指切层。也可用左摇杆或点「前进一步」。")
     Text("仅在关内游玩时读取手势。")
 }
@@ -1471,7 +1476,7 @@ private fun MazeHelp(returnLabel: String, palmSwitch: Boolean, onSettings: (() -
                 items(topic.lines.size) { index ->
                     val line = topic.lines[index]
                     Text(if (palmSwitch && line.startsWith("右手切层"))
-                        "右手切层　目视前方，掌心向上托稳，等时隙出现再握拳。放下手取消。" else line)
+                        "右手切层　目视前方，掌心向上托稳，等时空球出现再握拳。放下手取消。" else line)
                 }
             }
         }
