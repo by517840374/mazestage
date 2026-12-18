@@ -151,6 +151,9 @@ class MazePlayActivity : SpatialStubActivity() {
         if (BuildConfig.DEBUG && !hasFocus) MazeDebugKeyboard.clearMovement()
     }
 
+    // Intercept emulator shortcuts before the spatial window consumes them. This is the
+    // public Activity callback, marked restricted on the AndroidX compatibility override.
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (BuildConfig.DEBUG && MazeDebugKeyboard.dispatch(event.keyCode, event.action, event.repeatCount)) {
             return true

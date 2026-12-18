@@ -621,74 +621,74 @@ private class MazeLayerScene private constructor(
             if (forwardLength > 0.05f) addGuideSegment("entrance_guide_forward",
                 0.055f, forwardLength, doorway.x, (doorway.z + spawn.z) / 2f)
 
-                fun gate(edge: MazeEdge, name: String, color: Color4, textured: Boolean = false): Entity {
-                    val passage = geometry.gatePassage(edge)
-                    val center = geometry.passageCenter(passage)
-                    val size = if (geometry.passageAlongX(passage)) Vector3(2f, heightProfile.wallHeight, 0.14f)
-                               else Vector3(0.14f, heightProfile.wallHeight, 2f)
-                    val position = Vector3(center.x, heightProfile.wallCenterY, center.z)
-                    return if (textured) addTexturedWall(assets, root, name, size, position, wallTexture, theme)
-                        else assets.addBox(root, name, size, position, color)
-                }
+            fun gate(edge: MazeEdge, name: String, color: Color4, textured: Boolean = false): Entity {
+                val passage = geometry.gatePassage(edge)
+                val center = geometry.passageCenter(passage)
+                val size = if (geometry.passageAlongX(passage)) Vector3(2f, heightProfile.wallHeight, 0.14f)
+                           else Vector3(0.14f, heightProfile.wallHeight, 2f)
+                val position = Vector3(center.x, heightProfile.wallCenterY, center.z)
+                return if (textured) addTexturedWall(assets, root, name, size, position, wallTexture, theme)
+                    else assets.addBox(root, name, size, position, color)
+            }
 
-                val g1 = gate(MazeEdge.S_H, "gate_g1", gold)
-                val left = gate(MazeEdge.H_A, "wall_w2_left", Color4.WHITE, true)
-                val right = gate(MazeEdge.H_C, "wall_w2_right", Color4.WHITE, true)
-                val g3 = gate(MazeEdge.C_E, "gate_g3", gold)
+            val g1 = gate(MazeEdge.S_H, "gate_g1", gold)
+            val left = gate(MazeEdge.H_A, "wall_w2_left", Color4.WHITE, true)
+            val right = gate(MazeEdge.H_C, "wall_w2_right", Color4.WHITE, true)
+            val g3 = gate(MazeEdge.C_E, "gate_g3", gold)
 
-                fun marker(name: String, trigger: MazeTrigger, size: Vector3, y: Float, color: Color4): Entity {
-                    val center = geometry.triggerCenters.getValue(trigger)
-                    return assets.addBox(root, name, size, Vector3(center.x, y, center.z), color)
-                }
-                val plateTexture = assets.get(theme.plateAsset)
-                for (trigger in listOf(MazeTrigger.P1, MazeTrigger.P2, MazeTrigger.P3)) {
-                    val center = geometry.triggerCenters.getValue(trigger)
-                    assets.addBox(root, "plate_${trigger.name.lowercase()}", Vector3(0.9f, 0.025f, 0.7f),
-                        Vector3(center.x, 0.005f, center.z), Color4.WHITE, plateTexture)
-                }
-                val key = marker("memory_key", MazeTrigger.K, Vector3(0.28f, 0.28f, 0.28f), 1.2f, cyan)
-                val exitMarker = marker("exit_marker", MazeTrigger.EXIT, Vector3(0.9f, 0.025f, 0.55f), 0.005f, green)
-                /**
-                 * Move a marker onto the wall behind its cell. The wall plane sits
-                 * 0.94 m from the cell centre, so the marker is pulled half its own
-                 * width back towards the centre and the middle stays walkable.
-                 */
-                fun wallFacing(entity: Entity, trigger: MazeTrigger, y: Float) {
-                    val cell = geometry.layout.triggerCells.getValue(trigger)
-                    val direction = MazeDirection.entries
-                        .firstOrNull { geometry.solidEdge(cell, it) } ?: return
-                    val reach = 0.94f - if (trigger == MazeTrigger.K) 0.14f else 0.28f
-                    val offset = direction
-                    entity.components[TransformComponent::class.java]?.position = Vector3(
-                        cell.center.x + offset.dx * reach, y, cell.center.z + offset.dz * reach,
-                    )
-                }
-                // Park both markers against the wall the player walks in from so
-                // the middle of the dead-end cell stays clear for the prop.
-                wallFacing(key, MazeTrigger.K, 1.2f)
-                wallFacing(exitMarker, MazeTrigger.EXIT, 0.005f)
-                val routeMarkers = mutableMapOf<String, Entity>()
-
-                val leftCenter = geometry.passageCenter(geometry.gatePassage(MazeEdge.H_A))
-                val rightCenter = geometry.passageCenter(geometry.gatePassage(MazeEdge.H_C))
-                val leftHint = assets.addBox(root, "hint_left", Vector3(0.8f, 0.018f, 0.08f),
-                    Vector3(leftCenter.x, 0.008f, leftCenter.z), gold)
-                val rightHint = assets.addBox(root, "hint_right", Vector3(0.8f, 0.018f, 0.08f),
-                    Vector3(rightCenter.x, 0.008f, rightCenter.z), gold)
-
-                val dynamicWalls = mutableMapOf<String, Entity>()
-                val crossLayerHintMarkers = mutableMapOf<String, CrossLayerHintMarker>()
-
-                val authoredOffsetZ = if (layer == MazeLayer.NOW) 0f else -900f
-                val layerRoot = Entity().apply { setName("maze_layer_${layer.name.lowercase()}") }
-                root.components[TransformComponent::class.java]?.position =
-                    Vector3(0f, 0f, authoredOffsetZ)
-                layerRoot.addChild(root)
-                return MazeLayerScene(
-                    layerRoot, root, geometry, layer, heightProfile, authoredOffsetZ, frame, g1, left, right, g3, key,
-                    leftHint, rightHint, exitMarker, routeMarkers, dynamicWalls,
-                    crossLayerHintMarkers, deferWalls, !deferWalls, assets,
+            fun marker(name: String, trigger: MazeTrigger, size: Vector3, y: Float, color: Color4): Entity {
+                val center = geometry.triggerCenters.getValue(trigger)
+                return assets.addBox(root, name, size, Vector3(center.x, y, center.z), color)
+            }
+            val plateTexture = assets.get(theme.plateAsset)
+            for (trigger in listOf(MazeTrigger.P1, MazeTrigger.P2, MazeTrigger.P3)) {
+                val center = geometry.triggerCenters.getValue(trigger)
+                assets.addBox(root, "plate_${trigger.name.lowercase()}", Vector3(0.9f, 0.025f, 0.7f),
+                    Vector3(center.x, 0.005f, center.z), Color4.WHITE, plateTexture)
+            }
+            val key = marker("memory_key", MazeTrigger.K, Vector3(0.28f, 0.28f, 0.28f), 1.2f, cyan)
+            val exitMarker = marker("exit_marker", MazeTrigger.EXIT, Vector3(0.9f, 0.025f, 0.55f), 0.005f, green)
+            /**
+             * Move a marker onto the wall behind its cell. The wall plane sits
+             * 0.94 m from the cell centre, so the marker is pulled half its own
+             * width back towards the centre and the middle stays walkable.
+             */
+            fun wallFacing(entity: Entity, trigger: MazeTrigger, y: Float) {
+                val cell = geometry.layout.triggerCells.getValue(trigger)
+                val direction = MazeDirection.entries
+                    .firstOrNull { geometry.solidEdge(cell, it) } ?: return
+                val reach = 0.94f - if (trigger == MazeTrigger.K) 0.14f else 0.28f
+                val offset = direction
+                entity.components[TransformComponent::class.java]?.position = Vector3(
+                    cell.center.x + offset.dx * reach, y, cell.center.z + offset.dz * reach,
                 )
+            }
+            // Park both markers against the wall the player walks in from so
+            // the middle of the dead-end cell stays clear for the prop.
+            wallFacing(key, MazeTrigger.K, 1.2f)
+            wallFacing(exitMarker, MazeTrigger.EXIT, 0.005f)
+            val routeMarkers = mutableMapOf<String, Entity>()
+
+            val leftCenter = geometry.passageCenter(geometry.gatePassage(MazeEdge.H_A))
+            val rightCenter = geometry.passageCenter(geometry.gatePassage(MazeEdge.H_C))
+            val leftHint = assets.addBox(root, "hint_left", Vector3(0.8f, 0.018f, 0.08f),
+                Vector3(leftCenter.x, 0.008f, leftCenter.z), gold)
+            val rightHint = assets.addBox(root, "hint_right", Vector3(0.8f, 0.018f, 0.08f),
+                Vector3(rightCenter.x, 0.008f, rightCenter.z), gold)
+
+            val dynamicWalls = mutableMapOf<String, Entity>()
+            val crossLayerHintMarkers = mutableMapOf<String, CrossLayerHintMarker>()
+
+            val authoredOffsetZ = if (layer == MazeLayer.NOW) 0f else -900f
+            val layerRoot = Entity().apply { setName("maze_layer_${layer.name.lowercase()}") }
+            root.components[TransformComponent::class.java]?.position =
+                Vector3(0f, 0f, authoredOffsetZ)
+            layerRoot.addChild(root)
+            return MazeLayerScene(
+                layerRoot, root, geometry, layer, heightProfile, authoredOffsetZ, frame, g1, left, right, g3, key,
+                leftHint, rightHint, exitMarker, routeMarkers, dynamicWalls,
+                crossLayerHintMarkers, deferWalls, !deferWalls, assets,
+            )
         }
     }
 }
