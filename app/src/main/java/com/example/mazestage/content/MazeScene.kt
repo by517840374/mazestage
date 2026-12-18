@@ -88,7 +88,7 @@ internal enum class MazeLayerTheme(
         Color4(0.35f, 0.41f, 0.39f, 1f),
         Color4(0.46f, 0.68f, 0.60f, 1f),
         "textures/now_ivy_wall.png",
-        surfaceLift = 1.55f,
+        surfaceLift = 1.85f,
         surfaceRoughness = 0.85f,
     ),
     FUTURE(
@@ -702,7 +702,9 @@ class MazeScene private constructor(
         val entity = Entity().apply { setName("maze_key_light") }
         entity.components[TransformComponent::class.java]?.apply {
             position = from
-            setQuaternion(Quat(Vector3(0f, 1f, 0f), atan2(-beam.x, -beam.z)))
+            // Rotate local -Z onto the full beam, including its downward component.
+            val axis = Vector3(beam.y, -beam.x, 0f).normalize()
+            setQuaternion(Quat(axis, atan2(hypot(beam.x, beam.y), -beam.z)))
         }
         entity.components.set(DirectionalLightComponent(
             Color4(1f, 0.96f, 0.88f, 1f), KEY_LIGHT_INTENSITY, true,
@@ -1043,7 +1045,9 @@ private fun addSkySphere(root: Entity, textureCache: MazeTextureCache, theme: Ma
     val skyTexture = textureCache.get(theme.skyAsset)
     val mesh = MeshResource.createSphere(30f)
     val material = UnlitMaterial.create(BlendingMode.OPAQUE).apply {
-        setBaseColor(Color4.WHITE)
+        val skyTint = if (theme == MazeLayerTheme.FUTURE) Color4(1.24f, 1.12f, 1.45f, 1f)
+            else Color4(1.24f, 1.55f, 1.56f, 1f)
+        setBaseColor(skyTint)
         setBaseColorTexture(skyTexture)
         // Render both faces so the dome remains visible from inside across
         // emulator and headset renderer variants.
