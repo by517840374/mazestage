@@ -226,8 +226,13 @@ internal class EntranceGuide(entrance: MazeEntrance, theme: MazeLayerTheme,
             val centerZ = if (horizontal) spawn.z else (spawn.z + door.z) / 2f
             val name = if (horizontal) "guide_cross" else "guide_forward"
             fun rail(label: String, width: Float, height: Float, color: Color4) {
-                val size = if (horizontal) Vector3(run, height, width) else Vector3(width, height, run)
-                box(root, name + label, size, Vector3(centerX, paving, centerZ), color, null)
+                // Cover the outside of the bend with the cross rail. Start the other rail
+                // at its inner edge so the two top faces never overlap.
+                val join = if (bend > 0.06f && length - bend > 0.06f) width / 2f else 0f
+                val size = if (horizontal) Vector3(run + join, height, width) else Vector3(width, height, run - join)
+                val x = if (horizontal) centerX + kotlin.math.sign(door.x - spawn.x) * join / 2f else centerX
+                val z = if (horizontal) centerZ else centerZ + kotlin.math.sign(door.z - spawn.z) * join / 2f
+                box(root, name + label, size, Vector3(x, paving, z), color, null)
             }
             rail("_rim", 0.115f, 0.008f, theme.entranceGuideEdge)
             rail("_channel", 0.088f, 0.014f, theme.entranceGuide)
@@ -247,8 +252,9 @@ internal class EntranceGuide(entrance: MazeEntrance, theme: MazeLayerTheme,
 
     fun update(seconds: Float) {
         val cycle = length + 1f
+        val distance = cycle * (1f + (seconds % 4f) / 4f)
         for (part in streaks) {
-            val head = (cycle * (1f + (seconds % 4f) / 4f) - part.offset) % cycle
+            val head = (distance - part.offset) % cycle
             val start = if (part.horizontal) 0f else bend
             val end = if (part.horizontal) bend else length
             val from = maxOf(start, head - part.span)
