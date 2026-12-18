@@ -18,10 +18,11 @@ app:
   detail_images:
     - art/vibelab/now.jpg
     - art/vibelab/future.jpg
+    - art/vibelab/controller.jpg
   videos: []
 version:
-  name: "1.0.0"
-  notes: "首发版本。包含双时空迷宫、首次体验引导、随机挑战、个人档案、紫星收集和立体路线回顾。"
+  name: "1.0.1"
+  notes: "缩短时空切换等待，改善连续切换的流畅度。入口星仪新增双星拖尾和呼吸光晕，优化双层光照与时间墙细节。可在控制设置中选择右手托掌、握拳切层。手柄说明补充了过墙和重置提示。"
   review_notes: "进入「首次体验 · 有引导」，选择「从入口进入」。沿地面引导线前进，遇蓝墙切到未来，遇橙墙切回现在。使用左摇杆移动、右手柄 A 键切层，也可展开「移动与设置」使用转向与前进按钮。"
 build:
   repo_url: https://github.com/by517840374/mazestage
