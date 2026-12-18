@@ -24,10 +24,10 @@ class MazeHandInputTest {
         assertEquals(0f, hands.forward(1000), 0f)
     }
 
-    @Test fun forwardRampsUpAndStopsOnRelease() {
+    @Test fun forwardWalksAtFullSpeedFromTheFirstFrameAndStopsOnRelease() {
         frame(0)
         for (time in 100L..400L step 100) frame(time, closed)
-        assertTrue(hands.forward(400) in 0.2f..0.25f)
+        assertEquals(1f, hands.forward(400), 0f)
         for (time in 500L..800L step 100) frame(time, 0.028f)
         assertEquals(1f, hands.forward(800), 0f)
         frame(820)

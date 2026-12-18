@@ -36,7 +36,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.core.ecs.AnchorComponent
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.anchor.AnchorTarget
+import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.tracking.DataProvider
 import com.pico.spatial.tracking.controller.ControllerActionData
@@ -993,6 +995,86 @@ private fun MazeRuntime(
         session.scene.loadEntranceModels()
         session.scene.loadTriggerProps()
     }
+    // Debug-only shooting rig. A pose.txt pushed to the app's external files
+    // directory parks the whole scene at a chosen spot with a chosen layer,
+    // state, heading and camera height, which is how the 16:9 promo stills
+    // are captured without walking the maze by hand.
+    val shootEnabled = BuildConfig.DEBUG
+    val camera = remember(session) { Entity() }
+    val pitch = remember(session) { Entity() }
+    val rig = remember(session) { Entity() }
+    if (shootEnabled) {
+        LaunchedEffect(session, camera) {
+            var prev = ""
+            while (true) {
+                delay(150L)
+                val line = runCatching {
+                    java.io.File(context.getExternalFilesDir(null), "pose.txt").readText().trim()
+                }.getOrElse { "" }
+                val args = line.split(" ")
+                if (line == prev) continue
+                if (args.size != 8) { prev = line; continue }
+                prev = line
+                val layer = runCatching { MazeLayer.valueOf(args[1]) }.getOrNull() ?: continue
+                val next = runCatching { MazeState.valueOf(args[7]) }.getOrNull() ?: continue
+                Log.i("MazeStage", "shot_ready $line")
+                if (args[0] == "dump" || args[0] == "scene") {
+                    val l = runCatching { geometry.layout }.getOrElse {
+                        Log.w("MazeStage", "shot_dump_err ${it.javaClass.simpleName} ${it.message}")
+                        return@LaunchedEffect
+                    }
+                    Log.i("MazeStage", "shot_dump entrance spawn=${l.entrance.spawn.x},${l.entrance.spawn.z} door=${l.entrance.doorway.x},${l.entrance.doorway.z}")
+                    l.triggerCells.forEach { (t, c) ->
+                        Log.i("MazeStage", "shot_dump trigger ${t.name} col=${c.col} row=${c.row} cx=${c.center.x} cz=${c.center.z}")
+                    }
+                    l.stars.forEach { c -> Log.i("MazeStage", "shot_dump star col=${c.col} row=${c.row} cx=${c.center.x} cz=${c.center.z}") }
+                    l.cells.groupBy { it.node }.forEach { (node, cells) ->
+                        Log.i("MazeStage", "shot_dump region ${node.name} count=${cells.size} cells=${cells.joinToString("|") { "${it.col},${it.row}" } }")
+                    }
+                    l.timePassages.forEach { (k, v) -> Log.i("MazeStage", "shot_dump timepassage $k -> $v") }
+                    l.passages.filter { it.gate != null }.forEach { p ->
+                        val c1 = p.first.center
+                        val c2 = p.second.center
+                        Log.i("MazeStage", "shot_dump gate ${p.gate} (${c1.x},${c1.z})-(${c2.x},${c2.z})")
+                    }
+                    l.passages.forEach { p ->
+                        val a = p.first
+                        val b = p.second
+                        Log.i("MazeStage", "shot_dump passage ${a.col},${a.row}-${b.col},${b.row}${p.gate?.let { "@" + it.name } ?: ""}")
+                    }
+                    Log.i("MazeStage", "shot_dump bearings ${l.bearingPassageKey}")
+                    continue
+                }
+                val shotYaw = Math.toRadians(args[5].toDouble()).toFloat()
+                val cameraHeight = args[4].toFloat()
+                session.scene.setActiveLayer(layer)
+                session.scene.setMist(false)
+                session.scene.applyState(next)
+                val edges = MazeGraph.openEdges(next)
+                fun open(edge: MazeEdge) = if (edge in edges) 1f else 0f
+                session.scene.setGates(open(MazeEdge.S_H), open(MazeEdge.H_A), open(MazeEdge.H_C), open(MazeEdge.C_E))
+                session.scene.setCrossLayerState(
+                    MazeCrossLayerPlan.earnedLinks(MazeCrossLayerPlan.links(geometry.layout), next),
+                    emptySet(),
+                )
+                session.scene.setHeading(Quat(Vector3(0f, 1f, 0f), shotYaw))
+                session.scene.placeForPlayer(args[2].toFloat(), args[3].toFloat(), MazePoint(0f, 0f))
+                pitch.components[TransformComponent::class.java]?.setQuaternion(
+                    Quat(Vector3(1f, 0f, 0f), Math.toRadians(-args[6].toDouble()).toFloat()),
+                )
+                rig.components[TransformComponent::class.java]?.position = Vector3(0f, -cameraHeight, 0f)
+            }
+        }
+        LaunchedEffect(session, camera) {
+            hmd.dataFlow.collect { data ->
+                camera.components[TransformComponent::class.java]?.apply {
+                    position = data.hmdPose.position
+                    setQuaternion(data.hmdPose.rotation)
+                }
+                session.scene.tickGlow(0.016f)
+            }
+        }
+    }
     LaunchedEffect(session, hmd) {
         var resetHeld = false
         var paceHeld = false
@@ -1170,8 +1252,16 @@ private fun MazeRuntime(
                 }
             },
             initial = { content, attachment ->
-                content.addEntity(session.scene.root)
-                content.addEntity(hud)
+                if (shootEnabled) {
+                    camera.addChild(pitch)
+                    pitch.addChild(rig)
+                    rig.addChild(session.scene.root)
+                    content.addEntity(camera)
+                    content.addEntity(hud)
+                } else {
+                    content.addEntity(session.scene.root)
+                    content.addEntity(hud)
+                }
                 val panel = attachment.entity("maze-controls")
                 if (panel != null) hud.addChild(panel)
                 Log.i("MazeStage", "maze_hud attached=${panel != null}")

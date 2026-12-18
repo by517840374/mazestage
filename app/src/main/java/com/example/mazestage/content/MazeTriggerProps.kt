@@ -2,6 +2,7 @@ package com.example.mazestage.content
 
 import android.util.Log
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.GroundShadowComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
@@ -28,15 +29,18 @@ internal class MazeTriggerProps : AutoCloseable {
         val hover: Float,
         /** Footprint half-width used to park the prop against a wall. */
         val halfWidth: Float,
+        /** Contact-shadow radius so each prop reads as placed on the floor. */
+        val shadowRadius: Float = 0f,
     ) {
-        KEY("A03", 1.2f, 0.12f),
-        STAR("A04", 1.12f, 0.16f),
+        KEY("A03", 1.2f, 0.12f, 0.3f),
+        STAR("A04", 1.12f, 0.16f, 0.34f),
         STELE("A05", 0.02f, 0.32f),
-        EXIT("A06", 0.42f, 0.85f),
+        EXIT("A06", 0.42f, 0.85f, 0.9f),
     }
 
     private class Loaded(val anchor: Entity) {
         var mounted = false
+        var shadow: Entity? = null
     }
 
     private val models = mutableMapOf<Prop, Loaded>()
@@ -98,11 +102,22 @@ internal class MazeTriggerProps : AutoCloseable {
                     return
                 }
                 loaded.mounted = true
+                if (prop.shadowRadius > 0f) {
+                    val shadow = Entity().apply { setName("prop_shadow_${prop.asset}") }
+                    parent.addChild(shadow)
+                    shadow.components.set(GroundShadowComponent(true, true))
+                    loaded.shadow = shadow
+                }
             }
             val wall = wallDirection(geometry, cell, prop)
-            transform.position = position(cell, prop, wall)
+            val placed = position(cell, prop, wall)
+            transform.position = placed
             transform.setQuaternion(Quat(Vector3(0f, 1f, 0f), facingYaw(wall) * PI.toFloat() / 180f))
             anchor.enabled = true
+            loaded.shadow?.components[TransformComponent::class.java]?.apply {
+                this.position = Vector3(placed.x, 0.02f, placed.z)
+                scaleVector = Vector3(prop.shadowRadius, 1f, prop.shadowRadius)
+            }
             marker.enabled = false
         }
         place(Prop.KEY, triggers[MazeTrigger.K], key)

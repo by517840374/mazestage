@@ -3,6 +3,7 @@ package com.example.mazestage.content
 import android.util.Log
 import com.example.mazestage.BuildConfig
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.GroundShadowComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.animation.AnimationPlaybackController
 import com.pico.spatial.core.ecs.resource.AnimationResource
@@ -23,6 +24,7 @@ internal class MazeEntranceModels : AutoCloseable {
         var playback: AnimationPlaybackController? = null
         var loop: AnimationResource? = null
         var clip: AnimationResource? = null
+        var frozenTime: Float? = null
 
         fun animate(model: Entity) {
             val idle = model.getAnimationResources().firstOrNull() ?: error("Missing idle clip")
@@ -47,6 +49,7 @@ internal class MazeEntranceModels : AutoCloseable {
 
     private val models = mutableMapOf<Prop, Loaded>()
     private var mount: Mount? = null
+    private val guardianShadows = mutableMapOf<String, Entity>()
     private var playing = false
     private var closed = false
 
@@ -91,6 +94,30 @@ internal class MazeEntranceModels : AutoCloseable {
             bind(prop, model)
             updateAnimation(prop, model)
         }
+        groundGuardians(layer)
+    }
+
+    /** Cheap contact shadows under the two guardians, re-parented with the mount. */
+    private fun groundGuardians(layer: MazeLayer) {
+        val target = mount ?: return
+        val door = target.entrance.doorway
+        val side = if (target.entrance.spawn.x > door.x) 1f else -1f
+        val offsets = when (layer) {
+            MazeLayer.NOW -> listOf(1.86f to 0.42f, 2.77f to 0.36f)
+            MazeLayer.FUTURE -> listOf(1.86f to 0.42f)
+        }
+        for ((index, entry) in offsets.withIndex()) {
+            val (offset, radius) = entry
+            val shadow = guardianShadows.getOrPut("${layer.name}_$index") {
+                val entity = Entity().apply { setName("guardian_shadow_${layer.name.lowercase()}_$index") }
+                entity.components.set(GroundShadowComponent(true, true))
+                target.root.addChild(entity)
+                entity
+            }
+            shadow.components[TransformComponent::class.java]?.position =
+                Vector3(door.x + side * offset, 0.015f, door.z + 0.2f)
+            shadow.components[TransformComponent::class.java]?.scaleVector = Vector3(radius, 1f, radius)
+        }
     }
 
     private fun bind(prop: Prop, model: Loaded) {
@@ -132,8 +159,19 @@ internal class MazeEntranceModels : AutoCloseable {
         if (playing && mount?.layer == prop.layer) {
             if (controller.isPaused()) controller.resume()
         } else if (controller.isPlaying()) controller.pause()
+        // Freeze the idle clip on the same frame whenever the guardian is
+        // hidden. A paused controller can still drift while its entity is
+        // detached, which read as a slow slide when the layer is re-attached.
+        val mounted = mount?.layer == prop.layer
+        if (!mounted && model.frozenTime == null) {
+            model.frozenTime = controller.getTime()
+            controller.setTime(model.frozenTime!!)
+        } else if (mounted) {
+            model.frozenTime = null
+        }
         if (BuildConfig.DEBUG) {
-            Log.i("MazeStage", "idle asset=${prop.asset} playing=${controller.isPlaying()} time=${controller.getTime()}")
+            Log.i("MazeStage", "idle asset=${prop.asset} playing=${controller.isPlaying()} " +
+                "time=${controller.getTime()} mounted=$mounted")
         }
     }
 

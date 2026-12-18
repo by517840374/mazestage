@@ -2,16 +2,33 @@ package com.example.mazestage.content
 
 import android.os.SystemClock
 import android.util.Log
+import com.pico.spatial.core.ecs.DirectionalLightComponent
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.GroundShadowComponent
 import com.pico.spatial.core.ecs.ModelEntity
+import com.pico.spatial.core.ecs.ParticleComponent
+import com.pico.spatial.core.ecs.PointLightComponent
 import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.ecs.particle.ParticleBlendingMode
+import com.pico.spatial.core.ecs.particle.ParticleColorMode
+import com.pico.spatial.core.ecs.particle.ParticleColorVaryingProperty
+import com.pico.spatial.core.ecs.particle.ParticleEmissionLocation
+import com.pico.spatial.core.ecs.particle.ParticleEmitterShape
+import com.pico.spatial.core.ecs.particle.ParticleEmitterShapeType
+import com.pico.spatial.core.ecs.particle.ParticleFloatVaryingProperty
+import com.pico.spatial.core.ecs.particle.ParticleMaterialType
+import com.pico.spatial.core.ecs.particle.ParticleSimulation
+import com.pico.spatial.core.ecs.particle.ParticleSpace
+import com.pico.spatial.core.ecs.particle.ParticleVaryingPropertyType
 import com.pico.spatial.core.ecs.resource.BlendingMode
+import com.pico.spatial.core.ecs.resource.Material
 import com.pico.spatial.core.ecs.resource.MaterialCullingMode
-import com.pico.spatial.core.ecs.resource.MeshResource
-import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.MaterialTextureParameter
 import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
+import com.pico.spatial.core.ecs.resource.MeshResource
+import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
 import com.pico.spatial.core.ecs.resource.SamplerWrapMode
+import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Quat
@@ -28,6 +45,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val SCENE_TAG = "MazeStage"
+/** Brightness of the warm key light. Raise it if the PBR walls read too dark. */
+private const val KEY_LIGHT_INTENSITY = 2.6f
 private const val FORECOURT_WALL_HEIGHT = 2.4f
 private const val FORECOURT_WALL_THICKNESS = 0.22f
 private const val FLOOR_TILE_CENTER_Y = -0.06f
@@ -157,6 +176,7 @@ private class MazeLayerScene private constructor(
     private val theme = MazeLayerTheme.forLayer(layer)
     private val starMarkers = mutableMapOf<String, Entity>()
     private val starGlows = mutableMapOf<String, Entity>()
+    private val starDusts = mutableMapOf<String, Entity>()
     private val trailMarkers = mutableMapOf<MazeCell, Entity>()
     private var bearingPanel: Entity? = null
     private var glowClock = 0f
@@ -186,8 +206,8 @@ private class MazeLayerScene private constructor(
                 val anchor = Entity().apply { setName("star_$id") }
                 contentRoot.addChild(anchor)
                 val origin = Vector3(0f, 0f, 0f)
-                val violet = Color4(0.62f, 0.16f, 1f, 1f)
-                val glint = Color4(0.95f, 0.76f, 1f, 1f)
+                val violet = Color4(0.58f, 0.14f, 1f, 1f)
+                val glint = Color4(0.96f, 0.78f, 1f, 1f)
                 val crystal = addBox(anchor, "crystal", Vector3(0.22f, 0.22f, 0.22f), origin, violet)
                 crystal.components[TransformComponent::class.java]?.setQuaternion(
                     Quat(Vector3(0f, 0f, 1f), (Math.PI / 4).toFloat()),
@@ -197,12 +217,14 @@ private class MazeLayerScene private constructor(
                 addBox(anchor, "star_depth", Vector3(0.045f, 0.045f, 0.43f), origin, glint)
                 val position = MazeTriggerProps.starPosition(geometry, cell)
                 starGlows[id] = addStarGlow(contentRoot, id, position)
+                starDusts[id] = addStarDust(contentRoot, id, position)
                 anchor.components[TransformComponent::class.java]?.position = position
                 anchor
             }
             val shown = id !in collected
             marker.enabled = shown
             starGlows[id]?.enabled = shown
+            starDusts[id]?.enabled = shown
         }
     }
 
@@ -342,17 +364,7 @@ private class MazeLayerScene private constructor(
             dynamicWalls[passageKey] = if (openIn == null) {
                 addTexturedWall(contentRoot, name, size, position, wallTexture)
             } else {
-                val glow = if (openIn == MazeLayer.FUTURE) Color4(0.08f, 0.86f, 1f, 1f)
-                    else Color4(1f, 0.48f, 0.08f, 1f)
-                val wall = addBox(contentRoot, name, size, position, Color4(0.06f, 0.12f, 0.18f, 1f))
-                val across = geometry.passageAlongX(passage)
-                val strip = if (across) Vector3(0.06f, 2.3f, 0.17f) else Vector3(0.17f, 2.3f, 0.06f)
-                for (offset in listOf(-0.72f, 0f, 0.72f)) {
-                    val height = 1.2f - heightProfile.wallCenterY
-                    val local = if (across) Vector3(offset, height, 0f) else Vector3(0f, height, offset)
-                    addBox(wall, "time_stripe_$offset", strip, local, glow)
-                }
-                wall
+                addTimeWall(contentRoot, name, size, position, openIn, heightProfile)
             }
         }
         dynamicWalls.forEach { (key, wall) -> wall.enabled = key in closed }
@@ -610,6 +622,9 @@ class MazeScene private constructor(
     private val textureCache: MazeTextureCache,
     private var sky: Entity,
     private var active: MazeLayer,
+    private val heightProfile: MazeHeightProfile,
+    exitLightTarget: MazePoint? = null,
+    exitLightHeight: Float = MazeHeightProfile.DEFAULT.wallHeight,
 ) {
     private var gates = floatArrayOf(0f, 1f, 0f, 0f)
     private var state = MazeState.T0
@@ -621,9 +636,36 @@ class MazeScene private constructor(
     private var collectedStars: Set<String> = emptySet()
     private var trail: Set<MazeCell> = emptySet()
     private var bearingOpen = false
+    private var exitLight: Entity? = null
+    private var keyLight: Entity? = null
+    private var exitLightTarget: MazePoint? = exitLightTarget
+    private var exitLightHeight = exitLightHeight
 
     private fun refreshProps() {
         activeScene().showTriggerProps(triggerProps, state, collectedStars, linkStates, discoveredHints)
+    }
+
+    /**
+     * One warm key light so the PBR surfaces have a direction and cast soft
+     * shadows. The beam aims from above and the entrance side down into the
+     * maze, so vertical wall faces catch light instead of falling into black.
+     */
+    private fun ensureKeyLight() {
+        if (disposed || keyLight != null) return
+        val from = Vector3(2f, 7f, 5.5f)
+        val target = Vector3(-0.5f, 1.2f, -1.5f)
+        val beam = target - from
+        val entity = Entity().apply { setName("maze_key_light") }
+        entity.components[TransformComponent::class.java]?.apply {
+            position = from
+            setQuaternion(Quat(Vector3(0f, 1f, 0f), atan2(-beam.x, -beam.z)))
+        }
+        entity.components.set(DirectionalLightComponent(
+            Color4(1f, 0.96f, 0.88f, 1f), KEY_LIGHT_INTENSITY, true,
+        ))
+        root.addChild(entity)
+        keyLight = entity
+        Log.i(SCENE_TAG, "key_light_placed")
     }
 
     fun setTrail(next: Set<MazeCell>) {
@@ -647,6 +689,7 @@ class MazeScene private constructor(
 
     fun setMist(enabled: Boolean) {
         if (disposed) return
+        ensureKeyLight()
         if (enabled && mist == null) {
             val anchor = Entity().apply { setName("distance_mist") }
             try {
@@ -820,6 +863,11 @@ class MazeScene private constructor(
         mistTransform?.position = Vector3(physicalX, 0f, physicalZ)
     }
 
+    /** Rotate the active layer around the world origin, used by the shooting rig. */
+    fun setHeading(rotation: Quat) {
+        activeScene().setHeading(rotation)
+    }
+
     private var glowClock = 0f
 
     /** Advance the star glow pulse once per frame. */
@@ -843,7 +891,38 @@ class MazeScene private constructor(
 
     fun applyState(next: MazeState) {
         state = next
+        syncExitLight()
         refreshProps()
+    }
+
+    /** A soft light above the exit device so the finale reads as a destination. */
+    private fun syncExitLight() {
+        if (disposed) return
+        val exitCenter = exitLightTarget ?: return
+        if (exitLight == null) {
+            val anchor = Entity().apply { setName("exit_light") }
+            anchor.components[TransformComponent::class.java]?.position =
+                Vector3(exitCenter.x, exitLightHeight + 1.0f, exitCenter.z)
+            val mesh = MeshResource.createSphere(0.05f)
+            val material = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
+                setBaseColor(Color4(0.4f, 0.95f, 0.8f, 1f))
+                setOpacity(0.7f)
+                setDepthWrite(false)
+            }
+            val core = try {
+                attachBox(anchor, "exit_light_core", Vector3(0f, 0f, 0f), mesh, material)
+            } finally {
+                mesh.close()
+                material.close()
+            }
+            core.components.set(PointLightComponent(
+                Color4(0.42f, 1f, 0.82f, 1f), 2.4f, 6.5f,
+            ))
+            root.addChild(anchor)
+            exitLight = anchor
+            Log.i(SCENE_TAG, "exit_light_placed")
+        }
+        exitLight?.enabled = state == MazeState.T4
     }
 
     fun showCompletedRoute(route: List<String>) = activeScene().showCompletedRoute(route)
@@ -909,6 +988,9 @@ class MazeScene private constructor(
                 textureCache = textureCache,
                 sky = sky,
                 active = initialLayer,
+                heightProfile = heightProfile,
+                exitLightTarget = initialGeometry.layout.triggerCenters[MazeTrigger.EXIT],
+                exitLightHeight = heightProfile.wallHeight,
             )
         }
     }
@@ -993,6 +1075,9 @@ class MazeResultScene private constructor(
                 (midRow - cell.row) * 0.18f, 0f)
             val positions = layout.cells.associate { "${it.col},${it.row}" to position(it) }
             val wall = Color4(0.16f, 0.26f, 0.31f, 1f)
+            // The miniature map floats in front of the player; its soft shadow
+            // grounds it the same way the guardians are grounded in the maze.
+            addGroundShadow(root, "result_shadow", Vector3(0f, -0.05f, 0f), 2.2f)
             val visited = Color4(0.28f, 0.48f, 0.49f, 1f)
             val line = Color4(0.26f, 0.37f, 0.38f, 1f)
             val glow = Color4(0.14f, 0.95f, 0.71f, 1f)
@@ -1124,7 +1209,7 @@ private class MazeSurfaceResources : AutoCloseable {
     private data class MeshKey(val width: Float, val height: Float, val depth: Float, val wallCrop: WallTextureCrop?)
 
     private val meshes = mutableMapOf<MeshKey, MeshResource>()
-    private val materials = mutableMapOf<Triple<Color4, TextureResource?, Boolean>, UnlitMaterial>()
+    private val materials = mutableMapOf<Triple<Color4, TextureResource?, Boolean>, Material>()
 
     fun attach(parent: Entity, tile: MazeSurfaceTile): Entity {
         val size = tile.meshSize
@@ -1132,13 +1217,27 @@ private class MazeSurfaceResources : AutoCloseable {
             tile.wallCrop?.createMesh(size) ?: MeshResource.createBox(size)
         }
         val isWall = tile.wallCrop != null
-        val material = materials.getOrPut(Triple(tile.color, tile.texture, isWall)) {
-            UnlitMaterial.create().apply {
-                setBaseColor(tile.color)
-                if (isWall) setCullingMode(MaterialCullingMode.NONE)
-                tile.texture?.let { texture ->
-                    if (isWall) setBaseColorTextureParameter(MaterialTextureParameter(texture, REPEATING_WALL_SAMPLER, 0))
-                    else setBaseColorTexture(texture)
+        val key = Triple(tile.color, tile.texture, isWall)
+        val material = materials.getOrPut(key) {
+            // Textured tiles respond to light so walls and floors read as
+            // surfaces instead of printed boards. Flat tinted tiles stay unlit
+            // because their colour is the design intent.
+            if (tile.texture != null) {
+                // The PBR path divides the albedo by the light budget, so the
+                // painted colour is lifted back up to keep the same presence
+                // the unlit tiles had.
+                val c = tile.color
+                val lift = Color4(c.red * 2.0f, c.green * 2.0f, c.blue * 2.0f, c.alpha)
+                PhysicallyBasedMaterial.create(BlendingMode.OPAQUE).apply {
+                    setBaseColor(lift)
+                    setRoughness(0.92f)
+                    if (isWall) setCullingMode(MaterialCullingMode.NONE)
+                    setBaseColorTextureParameter(MaterialTextureParameter(tile.texture, REPEATING_WALL_SAMPLER, 0))
+                }
+            } else {
+                UnlitMaterial.create().apply {
+                    setBaseColor(tile.color)
+                    if (isWall) setCullingMode(MaterialCullingMode.NONE)
                 }
             }
         }
@@ -1237,10 +1336,10 @@ private fun addStarGlow(parent: Entity, id: String, position: Vector3): Entity {
     val glint = Color4(0.9f, 0.78f, 1f, 1f)
     val glow = Entity().apply { setName("star_glow_$id") }
     parent.addChild(glow)
-    addGlowPlane(glow, "glow_a", Vector3(0.5f, 0.5f, 0.05f), violet)
-    addGlowPlane(glow, "glow_b", Vector3(0.05f, 0.5f, 0.5f), violet)
-    addGlowPlane(glow, "glow_c", Vector3(0.32f, 0.05f, 0.05f), glint)
-    addGlowPlane(glow, "glow_d", Vector3(0.05f, 0.32f, 0.05f), glint)
+    addGlowPlane(glow, "glow_a", Vector3(0.78f, 0.78f, 0.06f), violet)
+    addGlowPlane(glow, "glow_b", Vector3(0.06f, 0.78f, 0.78f), violet)
+    addGlowPlane(glow, "glow_c", Vector3(0.44f, 0.06f, 0.06f), glint)
+    addGlowPlane(glow, "glow_d", Vector3(0.06f, 0.44f, 0.06f), glint)
     glow.components[TransformComponent::class.java]?.apply {
         this.position = position
         setQuaternion(Quat(Vector3(0f, 1f, 0f), 0f))
@@ -1248,12 +1347,51 @@ private fun addStarGlow(parent: Entity, id: String, position: Vector3): Entity {
     return glow
 }
 
+/** Additive dust rising from the star so the glow reads as volume, not boards. */
+private fun addStarDust(parent: Entity, id: String, position: Vector3): Entity {
+    val dust = Entity().apply { setName("star_dust_$id") }
+    parent.addChild(dust)
+    dust.components[TransformComponent::class.java]?.position = position
+    val particle = ParticleComponent()
+    try {
+        particle.birthRateFull = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.CONSTANT, 26f, 26f)
+        val main = particle.mainSimulation
+        main.material.materialType = ParticleMaterialType.DEFAULT_UNLIT
+        main.material.blendingMode = ParticleBlendingMode.ADDITIVE
+        main.material.colorMode = ParticleColorMode.COLOR
+        main.maxParticleCount = 48
+        particle.emitterShape = ParticleEmitterShape(
+            ParticleEmitterShapeType.BOX,
+            Vector3(0.34f, 0.1f, 0.34f),
+            ParticleEmissionLocation.VOLUME,
+            0f,
+            0f,
+        )
+        main.startColor = ParticleColorVaryingProperty(
+            ParticleVaryingPropertyType.CONSTANT,
+            Color4(0.8f, 0.5f, 1f, 0.95f),
+            Color4(1f, 0.86f, 1f, 0f),
+        )
+        main.startSize = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.CONSTANT, 0.07f, 0.07f)
+        main.startSpeed = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.CONSTANT, 0.26f, 0.26f)
+        main.lifetime = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.CONSTANT, 2.8f, 2.8f)
+        main.simulationSpace = ParticleSpace.LOCAL
+        particle.isLoop = true
+        particle.isEmitting = true
+        dust.components.set(particle)
+    } catch (failure: RuntimeException) {
+        Log.w(SCENE_TAG, "star_dust_unavailable id=$id", failure)
+        dust.destroy(true)
+    }
+    return dust
+}
+
 private fun addGlowPlane(parent: Entity, name: String, size: Vector3, color: Color4) {
     val mesh = MeshResource.createBox(size)
-    val material = UnlitMaterial.create(BlendingMode.TRANSPARENT)
+    val material = UnlitMaterial.create(BlendingMode.ADD)
     try {
         material.setBaseColor(color)
-        material.setOpacity(0.5f)
+        material.setOpacity(0.85f)
         material.setDepthWrite(false)
         attachBox(parent, name, Vector3(0f, 0f, 0f), mesh, material)
     } finally {
@@ -1323,7 +1461,7 @@ private fun addBox(
 }
 
 private fun attachBox(
-    root: Entity, name: String, position: Vector3, mesh: MeshResource, material: UnlitMaterial,
+    root: Entity, name: String, position: Vector3, mesh: MeshResource, material: Material,
     rotation: Quat? = null,
 ): Entity = ModelEntity(mesh, material).apply {
     setName(name)
@@ -1334,4 +1472,60 @@ private fun attachBox(
     root.addChild(this)
 }
 
+/**
+ * A time-sealed passage framed like part of the architecture: a static frame
+ * in the layer's casing colour keeps the opening reading as a doorway, while
+ * the energy plane and stripes inside it dissolve when the layer opens.
+ */
+private fun addTimeWall(
+    root: Entity,
+    name: String,
+    size: Vector3,
+    position: Vector3,
+    openLayer: MazeLayer,
+    heightProfile: MazeHeightProfile,
+): Entity {
+    val wallHeight = heightProfile.wallHeight
+    val across = size.x > size.z
+        val energy = if (openLayer == MazeLayer.FUTURE) Color4(0.08f, 0.86f, 1f, 1f)
+            else Color4(1f, 0.48f, 0.08f, 1f)
+        val glow = addBox(root, name, size, position, Color4(0.05f, 0.1f, 0.16f, 1f))
+    val strip = if (across) Vector3(0.06f, 2.3f, 0.17f) else Vector3(0.17f, 2.3f, 0.06f)
+    for (offset in listOf(-0.72f, 0f, 0.72f)) {
+        val height = 1.2f - heightProfile.wallCenterY
+        val local = if (across) Vector3(offset, height, 0f) else Vector3(0f, height, offset)
+        addBox(glow, "time_stripe_$offset", strip, local, energy)
+    }
+    val casing = if (openLayer == MazeLayer.FUTURE) Color4(0.72f, 0.73f, 0.77f, 1f)
+        else Color4(0.13f, 0.22f, 0.2f, 1f)
+    val trim = if (openLayer == MazeLayer.FUTURE) Color4(0.66f, 0.62f, 0.52f, 1f)
+        else Color4(0.52f, 0.34f, 0.17f, 1f)
+    val frame = Entity().apply { setName("${name}_frame") }
+    root.addChild(frame)
+    val jambWidth = 0.18f
+    for ((side, sign) in listOf("left" to -1f, "right" to 1f)) {
+        val jambOffset = sign * (1f + jambWidth / 2f)
+        val jambSize = if (across) Vector3(jambWidth, wallHeight, 0.24f) else Vector3(0.24f, wallHeight, jambWidth)
+        val jambPosition = if (across) Vector3(jambOffset, heightProfile.wallCenterY, 0f)
+            else Vector3(0f, heightProfile.wallCenterY, jambOffset)
+        addBox(frame, "jamb_$side", jambSize, jambPosition, casing)
+        val inlaySize = if (across) Vector3(0.05f, wallHeight - 0.2f, 0.25f)
+            else Vector3(0.25f, wallHeight - 0.2f, 0.05f)
+        addBox(frame, "inlay_$side", inlaySize, jambPosition, trim)
+    }
+    val lintelSize = if (across) Vector3(2f + jambWidth * 2f, 0.2f, 0.24f)
+        else Vector3(0.24f, 0.2f, 2f + jambWidth * 2f)
+    addBox(frame, "lintel", lintelSize, Vector3(0f, wallHeight - 0.1f, 0f), casing)
+    return glow
+}
 
+/** Contact shadow for a floating or standing prop. */
+private fun addGroundShadow(parent: Entity, name: String, position: Vector3, radius: Float) {
+    val shadow = Entity().apply { setName(name) }
+    parent.addChild(shadow)
+    shadow.components[TransformComponent::class.java]?.position = position
+    shadow.components[TransformComponent::class.java]?.scaleVector = Vector3(radius, 1f, radius)
+    shadow.components.set(GroundShadowComponent(true, true))
+}
+
+/** Four crossed additive-ish light planes that pulse around an uncollected star. */

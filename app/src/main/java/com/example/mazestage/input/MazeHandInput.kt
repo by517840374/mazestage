@@ -135,7 +135,9 @@ internal class MazeHandInput {
     fun forward(nowMs: Long): Float {
         expire(nowMs)
         val start = walkingSince ?: return 0f
-        return 0.2f + 0.8f * ((nowMs - start) / 400f).coerceIn(0f, 1f)
+        // A held pinch starts at full walk speed. Slower movement comes from
+        // the pace setting, not from a ramp that made light pinches drift.
+        return 1f
     }
 }
 
