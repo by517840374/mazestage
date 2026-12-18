@@ -1479,7 +1479,7 @@ private fun addStarDust(parent: Entity, id: String, position: Vector3): Entity? 
 }
 
 /** Additive shells retain depth without opaque edges. */
-private fun addLightSphere(parent: Entity, name: String, radius: Float, color: Color4, opacity: Float) {
+internal fun addLightSphere(parent: Entity, name: String, radius: Float, color: Color4, opacity: Float) {
     val mesh = MeshResource.createSphere(radius)
     val material = UnlitMaterial.create(BlendingMode.ADD).apply {
         setBaseColor(color)
